@@ -333,6 +333,20 @@ pub(crate) fn bika_status(state: State<'_, AppState>) -> Result<BikaAccountStatu
     })
 }
 
+/// 导出备份用:读取本机保存的哔咔邮箱与密码(未登录返回 None)。
+/// 明文仅经本机 IPC 交给备份序列化,不写日志。
+#[tauri::command(async)]
+pub(crate) fn bika_credentials(
+    state: State<'_, AppState>,
+) -> Result<Option<BikaCredentials>, String> {
+    Ok(state
+        .with_db(db::bika_account)?
+        .map(|account| BikaCredentials {
+            email: account.email,
+            password: account.password,
+        }))
+}
+
 /// 从哔咔官方 init 端点同步可用分流地址
 #[tauri::command]
 pub(crate) async fn fetch_bika_addresses(

@@ -130,6 +130,12 @@ export interface BikaAccountStatus {
   email: string
 }
 
+/** 备份导出用账号凭据(含明文密码,仅在本机 IPC 内传递) */
+export interface BikaCredentials {
+  email: string
+  password: string
+}
+
 /** 视频卡片(fs1/Jable 系) */
 export interface VideoCard {
   /** 番号(小写),详情 id;中字变体带 -chinese-subtitle 后缀 */

@@ -297,6 +297,7 @@ pub fn run() {
             commands::comic::bika_login,
             commands::comic::bika_logout,
             commands::comic::bika_status,
+            commands::comic::bika_credentials,
             commands::comic::fetch_bika_addresses,
             commands::comic::get_bika_address,
             commands::comic::set_bika_address,

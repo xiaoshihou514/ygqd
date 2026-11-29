@@ -184,6 +184,14 @@ pub struct BikaAccountStatus {
     pub email: String,
 }
 
+/// 哔咔账号凭据(仅用于本机备份导出,含明文密码)
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BikaCredentials {
+    pub email: String,
+    pub password: String,
+}
+
 /// 本地收藏条目(favorites 行)
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -295,7 +295,7 @@ async function handleExport() {
     const data = await buildBackup(current.value)
     const { result, path } = await exportJson({
       filename: datedJsonFilename('ygqd-backup'),
-      title: '保存 ygqd 备份(设置 + 关注)',
+      title: '保存 ygqd 备份(设置 + 关注 + 哔咔账号)',
       data,
     })
     const message = EXPORT_MESSAGES[result]
@@ -321,8 +321,16 @@ async function handleImport() {
       updateBlacklistMode: updateMode,
       setTheme,
     })
+    if (summary.bikaAccountApplied && payload.bikaAccount) {
+      bikaLoggedIn.value = true
+      bikaAccountEmail.value = payload.bikaAccount.email
+    }
     void useFollowedAuthors().load()
-    showFlash('export', describeImport(summary), summary.failed ? 'error' : 'success')
+    showFlash(
+      'export',
+      describeImport(summary),
+      summary.failed || summary.bikaAccountError ? 'error' : 'success',
+    )
   } catch (e) {
     showFlash('export', `导入失败：${errorMessage(e) || '请检查备份文件'}`, 'error')
   } finally {
@@ -636,7 +644,7 @@ async function copyDiag() {
               </p>
             </Transition>
           </div>
-          <p class="group-footer">设置（主题、标签黑名单）与全部关注（漫画作者、视频女优/厂商）打包为一个 JSON 文件；导入时与本机数据合并，不会删除现有内容。</p>
+          <p class="group-footer">设置（主题、标签黑名单）、全部关注（漫画作者、视频女优/厂商）与哔咔账号打包为一个 JSON 文件；导入时与本机数据合并，不会删除现有内容。备份中的哔咔邮箱和密码为明文，请妥善保管文件。</p>
         </section>
 
         <!-- 诊断日志 -->

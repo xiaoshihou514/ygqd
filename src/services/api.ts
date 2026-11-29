@@ -1,6 +1,6 @@
 import { invoke, type InvokeArgs } from '@tauri-apps/api/core'
 import type { BikaRankTT, SourceId } from '@/config/sources'
-import type { BikaAccountStatus, BlacklistEntry, CategoryListResult, ComicDetail, ComicImagesResult, FavoriteEntry, FollowTargetEntry, FollowTargetItem, FollowedAuthor, ItemHistoryEntry, SearchParams, SearchResult, VideoDetail, VideoListResult, ViewHistoryEntry } from '../types'
+import type { BikaAccountStatus, BikaCredentials, BlacklistEntry, CategoryListResult, ComicDetail, ComicImagesResult, FavoriteEntry, FollowTargetEntry, FollowTargetItem, FollowedAuthor, ItemHistoryEntry, SearchParams, SearchResult, VideoDetail, VideoListResult, ViewHistoryEntry } from '../types'
 
 /**
  * 幂等读命令的在途去重:同一 command + 参数在前一次 IPC 未返回时复用同一 Promise
@@ -46,6 +46,7 @@ export const fetchVideoImage = (url: string) => invokeShared<ArrayBuffer>('fetch
 export const bikaLogin = (email: string, password: string) => invoke<BikaAccountStatus>('bika_login', { email, password })
 export const bikaLogout = () => invoke<void>('bika_logout')
 export const bikaStatus = () => invoke<BikaAccountStatus>('bika_status')
+export const bikaCredentials = () => invoke<BikaCredentials | null>('bika_credentials')
 export const fetchBikaAddresses = () => invoke<string[]>('fetch_bika_addresses')
 export const getBikaAddress = () => invoke<string>('get_bika_address')
 export const setBikaAddress = (address: string) => invoke<void>('set_bika_address', { address })
