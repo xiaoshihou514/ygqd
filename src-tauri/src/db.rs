@@ -6,6 +6,7 @@
 //! - 结构变更只追加到 [`MIGRATIONS`] 末尾,且必须幂等、向后兼容(不删不改列/表)。
 
 use crate::models::*;
+use crate::sources::shared::normalize_author;
 use rusqlite::{params, Connection, OptionalExtension, Params, Row};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -82,7 +83,11 @@ fn init(db: &Connection) -> Result<(), String> {
 type Migration = fn(&Connection) -> rusqlite::Result<()>;
 
 /// 迁移序列。只能追加,不能修改或重排已发布的步骤
-const MIGRATIONS: &[Migration] = &[migrate_v1_baseline, migrate_v2_order_indexes];
+const MIGRATIONS: &[Migration] = &[
+    migrate_v1_baseline,
+    migrate_v2_order_indexes,
+    migrate_v3_normalize_author_names,
+];
 
 /// 按 `PRAGMA user_version` 执行尚未应用的迁移。
 /// 更高版本(降级安装)时全部跳过,不做任何改动
@@ -154,6 +159,59 @@ fn migrate_v2_order_indexes(db: &Connection) -> rusqlite::Result<()> {
         "CREATE INDEX IF NOT EXISTS idx_view_history_viewed ON view_history(viewed_at DESC);
          CREATE INDEX IF NOT EXISTS idx_favorites_created ON favorites(created_at DESC);",
     )
+}
+
+/// v3:把存量漫画作者名归一到 `xxx (yyy)` → `xxx`,避免旧关注键与新解析结果分裂。
+/// 只处理 kind='author' 的关注;视频目标(女优/厂商)不受影响。
+fn migrate_v3_normalize_author_names(db: &Connection) -> rusqlite::Result<()> {
+    let targets: Vec<(String, i64)> = {
+        let mut statement = db.prepare(
+            "SELECT target_id, followed_at FROM follow_target
+             WHERE source='bika' AND kind='author'",
+        )?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    for (old, followed_at) in targets {
+        let new = normalize_author(&old);
+        if new == old {
+            continue;
+        }
+        db.execute(
+            "INSERT OR IGNORE INTO follow_target(source,kind,target_id,display_name,followed_at)
+             VALUES('bika','author',?1,?1,?2)",
+            params![new, followed_at],
+        )?;
+        db.execute(
+            "DELETE FROM follow_target
+             WHERE source='bika' AND kind='author' AND target_id=?1",
+            params![old],
+        )?;
+    }
+
+    let legacy: Vec<(String, i64, i64)> = {
+        let mut statement =
+            db.prepare("SELECT author, followed_at, last_checked_at FROM followed_authors")?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    for (old, followed_at, last_checked_at) in legacy {
+        let new = normalize_author(&old);
+        if new == old {
+            continue;
+        }
+        db.execute(
+            "INSERT OR IGNORE INTO followed_authors(author,followed_at,last_checked_at)
+             VALUES(?1,?2,?3)",
+            params![new, followed_at, last_checked_at],
+        )?;
+        db.execute("DELETE FROM followed_authors WHERE author=?1", params![old])?;
+    }
+    Ok(())
 }
 
 // ── 哔咔作者关注(FollowedAuthor 接口,实现落在 follow_target) ──
@@ -824,6 +882,46 @@ mod tests {
         assert_eq!(count(&db, "SELECT COUNT(*) FROM followed_authors"), 0);
         follow_target_remove(&db, "fs1", "maker", "m1").unwrap();
         assert!(follow_targets(&db, "fs1", "maker").unwrap().is_empty());
+    }
+
+    #[test]
+    fn v3_normalizes_existing_author_follows() {
+        let db = fresh();
+        db.execute(
+            "INSERT INTO follow_target(source,kind,target_id,display_name,followed_at)
+             VALUES('bika','author','作者(罗马音)','作者(罗马音)',1)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO followed_authors VALUES('作者(罗马音)',1,1)",
+            [],
+        )
+        .unwrap();
+        // 视频关注不是作者,迁移不得改动
+        follow_target_add(&db, "fs1", "maker", "m (x)", "厂商(x)").unwrap();
+
+        migrate_v3_normalize_author_names(&db).unwrap();
+
+        let authors = follows(&db).unwrap();
+        assert_eq!(authors.len(), 1);
+        assert_eq!(authors[0].author, "作者");
+        assert_eq!(
+            count(
+                &db,
+                "SELECT COUNT(*) FROM followed_authors WHERE author='作者'"
+            ),
+            1
+        );
+        assert_eq!(
+            count(
+                &db,
+                "SELECT COUNT(*) FROM followed_authors WHERE author='作者(罗马音)'"
+            ),
+            0
+        );
+        let targets = follow_targets(&db, "fs1", "maker").unwrap();
+        assert_eq!(targets[0].target_id, "m (x)");
     }
 
     #[test]

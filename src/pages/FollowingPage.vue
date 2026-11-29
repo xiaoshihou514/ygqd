@@ -12,6 +12,7 @@ import {
   videoUnfollow,
 } from '@/services/api'
 import type { ComicItem, FollowedAuthor, FollowTargetEntry, FollowTargetItem, VideoCard } from '@/types'
+import { normalizeAuthorName } from '@/utils/title'
 import { useFollowedAuthors } from '@/composables/useFollowedAuthors'
 import { fromComic, fromVideo } from '@/utils/mediaItem'
 import { dedupeByVideoBase } from '@/utils/videoCode'
@@ -149,7 +150,7 @@ async function fetchAuthorPage(
     source,
     {
       source,
-      keyword: follow.author,
+      keyword: normalizeAuthorName(follow.author),
       classid: 9,
       show: source === 'bika' ? 'writer' : 'title,text,keyboard,ftitle',
       tempid: '1',
@@ -580,7 +581,7 @@ onActivated(async () => {
                 :aria-pressed="selectedComicAuthor === fa.author"
                 @click="selectedComicAuthor = fa.author"
               >
-                {{ fa.author }}
+                {{ normalizeAuthorName(fa.author) }}
               </button>
               <button
                 type="button"

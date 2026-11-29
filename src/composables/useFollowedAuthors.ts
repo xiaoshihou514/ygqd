@@ -1,13 +1,17 @@
 import { computed, ref } from 'vue'
 import { fetchFollowedAuthors, followAuthor as apiFollow, unfollowAuthor as apiUnfollow } from '@/services/api'
 import type { FollowedAuthor } from '@/types'
+import { normalizeAuthorName } from '@/utils/title'
 
 const followed = ref<FollowedAuthor[]>([])
 const loading = ref(false)
 /** 并发拉取只落地最后一次发起的结果 */
 let loadSeq = 0
 let pendingLoads = 0
-const followedSet = computed(() => new Set(followed.value.map((f) => f.author)))
+/** 兼容旧库中 `xxx (yyy)` 形态的关注键:判定一律按归一后的作者名 */
+const followedSet = computed(
+  () => new Set(followed.value.map((f) => normalizeAuthorName(f.author))),
+)
 
 async function fetchInto(showLoading: boolean): Promise<void> {
   const seq = ++loadSeq
@@ -41,7 +45,7 @@ async function unfollow(author: string): Promise<void> {
 }
 
 function isFollowing(author: string): boolean {
-  return followedSet.value.has(author)
+  return followedSet.value.has(normalizeAuthorName(author))
 }
 
 export function useFollowedAuthors() {

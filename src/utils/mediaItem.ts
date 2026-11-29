@@ -17,6 +17,7 @@ import type { TimelineEntry } from '@/composables/useTimeline'
 import { comicPath } from '@/utils/comicPath'
 import { parseLikes } from '@/utils/likes'
 import { videoBaseCode } from '@/utils/videoCode'
+import { normalizeAuthorName } from '@/utils/title'
 
 export type MediaKind = 'comic' | 'video'
 
@@ -77,7 +78,7 @@ export function fromComic(c: ComicItem, opts: { viewed?: boolean } = {}): MediaI
     key: `comic:${c.source}:${c.categoryId}:${c.id}`,
     kind: 'comic',
     title: c.title,
-    subtitle: c.author || undefined,
+    subtitle: normalizeAuthorName(c.author ?? '') || undefined,
     cover: c.thumbnail ? { src: c.thumbnail, source: c.source } : undefined,
     badges: c.category ? [{ text: c.category, tone: 'neutral' }] : undefined,
     tags: c.tags,
@@ -97,7 +98,7 @@ export function fromComicHistory(h: ViewHistoryEntry): MediaItem {
     key: `comic:${h.source}:${h.categoryId}:${h.comicId}`,
     kind: 'comic',
     title: h.title,
-    subtitle: h.author || undefined,
+    subtitle: normalizeAuthorName(h.author) || undefined,
     cover: h.thumbnail ? { src: h.thumbnail, source: h.source } : undefined,
     time: h.viewedAt,
     to: path,
@@ -112,7 +113,7 @@ export function fromFavorite(f: FavoriteEntry): MediaItem {
     key: `fav:${f.source}:${f.comicId}`,
     kind: 'comic',
     title: f.title,
-    subtitle: f.author || undefined,
+    subtitle: normalizeAuthorName(f.author) || undefined,
     cover: f.thumbnail ? { src: f.thumbnail, source: f.source } : undefined,
     time: f.createdAt,
     to: path,

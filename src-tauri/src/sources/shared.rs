@@ -133,9 +133,60 @@ pub fn author_from_title(title: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
+/// 去掉作者名尾部的别名/社团括号:`xxx (yyy)`、`xxx（yyy）` → `xxx`。
+/// bika 原生 author 字段也可能是这种形态,因此上游兜底同样要归一。
+/// 支持多层尾括号;`, ` 连接的多作者逐个处理;括号内容占满整名时保留原样。
+pub fn normalize_author(name: &str) -> String {
+    name.split(", ")
+        .map(strip_trailing_alias)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// 剥离字符串末尾成对的 `(...)` / `（...）`;从尾部向前配对,支持嵌套。
+fn strip_trailing_alias(part: &str) -> &str {
+    let mut s = part.trim();
+    loop {
+        if !matches!(s.chars().last(), Some(')' | '）')) {
+            break;
+        }
+        let mut depth = 0usize;
+        let mut open = None;
+        for (idx, ch) in s.char_indices().rev() {
+            match ch {
+                ')' | '）' => depth += 1,
+                '(' | '（' => {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                    if depth == 0 {
+                        open = Some(idx);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(idx) = open else { break };
+        let head = s[..idx].trim_end();
+        // 整个名字就是括号内容(如 "(xxx)")时没有可保留的前缀,原样返回
+        if head.is_empty() {
+            break;
+        }
+        s = head;
+    }
+    s
+}
+
 /// 统一作者:优先标题里的原文名(上游 author 字段常为拉丁化/罗马音),取不到再用上游字段。
+/// 两条路径最终都剥离 `xxx (yyy)` 形态的别名括号。
 pub fn comic_author(title: &str, upstream: &str) -> String {
-    author_from_title(title).unwrap_or_else(|| upstream.trim().to_string())
+    match author_from_title(title) {
+        Some(name) => normalize_author(&name),
+        None => normalize_author(upstream),
+    }
 }
 
 #[cfg(test)]
@@ -169,5 +220,34 @@ mod author_tests {
         assert_eq!(comic_author("[ほげ (Hoge)] 作品", "Hoge"), "ほげ");
         assert_eq!(comic_author("无方括号标题", " Hoge "), "Hoge");
         assert_eq!(comic_author("无方括号标题", ""), "");
+    }
+
+    #[test]
+    fn strips_trailing_alias_from_author() {
+        let cases = [
+            ("xxx (yyy)", "xxx"),
+            ("xxx（yyy）", "xxx"),
+            ("xxx (yyy) (zzz)", "xxx"),
+            ("xxx（yyy (zzz)）", "xxx"),
+            (" xxx (yyy) ", "xxx"),
+            ("xxx", "xxx"),
+            // 整个名字都在括号里时保留原样,避免归一成空串
+            ("(yyy)", "(yyy)"),
+            // niacg 详情页多作者以 ", " 连接
+            ("a (b), c (d)", "a, c"),
+        ];
+        for (input, want) in cases {
+            assert_eq!(normalize_author(input), want, "{input}");
+        }
+    }
+
+    #[test]
+    fn upstream_alias_is_normalized_for_bika_native_author() {
+        // bika 原生 author 常形如 "作者(罗马音)"
+        assert_eq!(comic_author("无方括号标题", "作者(作者)"), "作者");
+        assert_eq!(
+            comic_author("[标题内作者] 作品", "作者(作者)"),
+            "标题内作者"
+        );
     }
 }

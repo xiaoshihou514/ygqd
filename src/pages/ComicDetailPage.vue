@@ -10,7 +10,7 @@ import type { ComicDetail } from '@/types'
 import { useTagBlacklist } from '@/composables/useTagBlacklist'
 import { useFollowedAuthors } from '@/composables/useFollowedAuthors'
 import { useViewHistory } from '@/composables/useViewHistory'
-import { extractAuthorFromTitle } from '@/utils/title'
+import { extractAuthorFromTitle, normalizeAuthorName } from '@/utils/title'
 import { parseSourceId, type SourceId } from '@/config/sources'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -76,7 +76,9 @@ const hasMore = computed(() =>
 
 const effectiveAuthor = computed(() => {
   if (!detail.value) return ''
-  return detail.value.author || extractAuthorFromTitle(detail.value.title) || ''
+  return (
+    normalizeAuthorName(detail.value.author) || extractAuthorFromTitle(detail.value.title) || ''
+  )
 })
 
 const following = computed(() =>

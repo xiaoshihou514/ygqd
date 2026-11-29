@@ -1,4 +1,5 @@
 import type { ComicItem, ParsedTitle, SplitGroup } from '@/types'
+import { normalizeAuthorName } from '@/utils/title'
 
 const CHINESE_NUM_MAP: Record<string, number> = {
   一: 1, 二: 2, 三: 3, 四: 4, 五: 5,
@@ -95,7 +96,7 @@ function parseTitle(item: ComicItem): ParsedTitle {
   title = title.replace(/\[AI绘图\]/g, '').replace(/\[Chinese\]/g, '')
 
   const authorMatch = title.match(/\[([^\]]+)\]/)
-  const author = authorMatch?.[1]?.trim() ?? ''
+  const author = normalizeAuthorName(authorMatch?.[1]?.trim() ?? '')
   let s = authorMatch ? title.replace(authorMatch[0], '').trim() : title.trim()
 
   const isComplete = COMPLETE_MARKERS.test(s)
