@@ -111,6 +111,13 @@ function selectMeta(link: VideoMetaLink) {
   void router.push(`/videos/target/missav/${link.kind}/${encodeURIComponent(link.id)}`)
 }
 
+/** 标签点击 → 搜索页视频范围的标签检索(missav /ja/genres/{id} 列表页)。
+ *  标签名与 genres 条目同名时按其 id(日语路由段)检索,否则以标签名兜底 */
+function searchByTag(tag: string) {
+  const id = detail.value?.genres?.find((g) => g.name === tag)?.id ?? tag
+  void router.push({ name: 'search', query: { keyword: tag, scope: 'video', tagid: id } })
+}
+
 /** hls.js 错误附带的原始数据,403 时含 response.code */
 interface HlsErrorData {
   response?: { code?: number }
@@ -414,7 +421,16 @@ onBeforeUnmount(() => {
         </div>
         <h1 class="video-title">{{ detail.title || detail.code.toUpperCase() }}</h1>
         <div v-if="visibleTags.length" class="video-tags">
-          <span v-for="tag in visibleTags" :key="tag" class="video-tag">{{ tag }}</span>
+          <button
+            v-for="tag in visibleTags"
+            :key="tag"
+            type="button"
+            class="video-tag"
+            :title="`搜索标签: ${tag}`"
+            @click="searchByTag(tag)"
+          >
+            {{ tag }}
+          </button>
         </div>
 
         <div v-if="detail.releaseDate" class="meta-row">
@@ -665,13 +681,18 @@ video-skin:not(:defined) {
   margin-bottom: var(--spacing-sm);
 }
 
+/* 标签可点击(跳搜索页按标签检索):按钮重置,视觉沿用原 chip;
+   按压缩放/焦点环由 global.css 的 button 通用规则提供 */
 .video-tag {
   padding: 2px 10px;
+  border: none;
   border-radius: var(--radius-pill);
   background: var(--color-tag-bg);
   color: var(--color-text-secondary);
   font-size: var(--font-size-fine-print);
   line-height: var(--line-height-body);
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--duration-fast) var(--ease-standard);
 }
 
 .meta-row {
@@ -726,7 +747,8 @@ video-skin:not(:defined) {
 
 .meta-link:focus-visible,
 .overlay-btn:focus-visible,
-.pill-btn:focus-visible {
+.pill-btn:focus-visible,
+.video-tag:focus-visible {
   outline: 2px solid var(--color-primary-focus);
   outline-offset: 2px;
 }

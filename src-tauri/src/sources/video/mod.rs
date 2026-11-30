@@ -317,6 +317,35 @@ mod tests {
             });
     }
 
+    /// 标签搜索(search_videos_by_tag 的底层路径)联调:missav
+    /// /ja/genres/{id} 列表页可达且解析出卡片;需桌面网络,CI 忽略。
+    #[test]
+    #[ignore = "标签搜索联调:需桌面网络可达 missav.ai"]
+    fn tag_search_genres_live() {
+        tokio::runtime::Runtime::new()
+            .expect("tokio runtime")
+            .block_on(async {
+                let api = VideoApi::new().expect("video client");
+                let res = api
+                    .missav_follow_works("genre", "単体作品", 1)
+                    .await
+                    .expect("genre works");
+                println!(
+                    "genres/単体作品: {} cards has_next={}",
+                    res.items.len(),
+                    res.pagination.has_next
+                );
+                assert!(!res.items.is_empty(), "标签列表页不应为空");
+                for card in res.items.iter().take(3) {
+                    println!(
+                        "  - {} | {}",
+                        card.code,
+                        card.title.chars().take(24).collect::<String>()
+                    );
+                }
+            });
+    }
+
     /// 完整 search() 链路真实关键词联调(桌面网络):验证 fs1→missav
     /// 兜底分叉与统一返回;并顺带验证首个结果的详情链路。
     #[test]

@@ -176,6 +176,8 @@ export interface VideoDetail {
   series?: VideoMetaLink[]
   directors?: VideoMetaLink[]
   labels?: VideoMetaLink[]
+  /** 类型条目(genres 路由 id + 展示名):标签点击按 id 检索;tags 兼容字段只有展示名 */
+  genres?: VideoMetaLink[]
   releaseDate?: string | null
 }
 

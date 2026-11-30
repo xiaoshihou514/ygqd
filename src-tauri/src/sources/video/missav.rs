@@ -333,6 +333,7 @@ pub(super) fn apply_missav_meta(detail: &mut VideoDetail, meta: &MissavMeta) {
     detail.series = meta.of("series");
     detail.directors = meta.of("director");
     detail.labels = meta.of("label");
+    detail.genres = meta.of("genre");
     if detail.release_date.is_none() {
         detail.release_date = meta.release_date.clone();
     }
@@ -471,6 +472,11 @@ mod tests {
         assert_eq!(detail.actors, ["女优甲", "女优乙"]);
         assert_eq!(detail.tags, ["类型丁"]);
         assert_eq!(detail.series.len(), 1);
+        // genres 保留路由 id(日语路径段)供标签检索;tags 兼容字段只有展示名
+        assert_eq!(detail.genres.len(), 1);
+        assert_eq!(detail.genres[0].kind, "genre");
+        assert_eq!(detail.genres[0].id, "丁");
+        assert_eq!(detail.genres[0].name, "类型丁");
     }
 
     #[test]
@@ -486,6 +492,15 @@ mod tests {
         assert_eq!(
             missav_list_url("series", "abc-def", 1).unwrap(),
             "https://missav.ai/ja/series/abc-def"
+        );
+        // 标签搜索依赖 genre 路由:id 按路径段编码(日语原名),分页 ?page=N
+        assert_eq!(
+            missav_list_url("genre", "単体作品", 1).unwrap(),
+            "https://missav.ai/ja/genres/%E5%8D%98%E4%BD%93%E4%BD%9C%E5%93%81"
+        );
+        assert_eq!(
+            missav_list_url("genres", "%E5%B7%A8%E4%B9%B3", 2).unwrap(),
+            "https://missav.ai/ja/genres/%E5%B7%A8%E4%B9%B3?page=2"
         );
         assert!(missav_list_url("unknown", "x", 1).is_err());
         assert!(missav_list_url("maker", "", 1).is_err());

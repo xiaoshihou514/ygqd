@@ -55,6 +55,25 @@ pub(crate) async fn search_videos(
         .await
 }
 
+/// 视频标签搜索:missav 类型列表页 /ja/genres/{tag}(tag 为路由 id,
+/// 日语路径段;详情页标签点击携带,与关键词搜索共用 300 秒缓存),
+/// page 从 1 开始。作品流解析/去重与 video_follow_works 同一路径
+#[tauri::command]
+pub(crate) async fn search_videos_by_tag(
+    tag: String,
+    page: i32,
+    state: State<'_, AppState>,
+) -> Result<VideoListResult, String> {
+    let page = page.max(1);
+    state
+        .cache
+        .get_or_fetch(
+            format!("video:tag-{tag}-{page}"),
+            state.video.missav_follow_works("genre", &tag, page),
+        )
+        .await
+}
+
 /// 视频详情(元数据与播放优先走 fs1,不可用时由 missav 直连兜底)
 #[tauri::command]
 pub(crate) async fn fetch_video_detail(

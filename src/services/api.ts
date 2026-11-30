@@ -69,6 +69,8 @@ export const updateBlacklistEntry = (tag: string, mode: string) => invoke<void>(
 export const fetchVideoList = (page = 1) => invokeShared<VideoListResult>('fetch_video_list', { page })
 /** sort 为空/undefined 走各源默认排序;Rust 侧 page 必填(i32),缺省按第 1 页 */
 export const searchVideos = (keyword: string, page?: number, sort?: string) => invokeShared<VideoListResult>('search_videos', { keyword, page: page ?? 1, sort: sort || undefined })
+/** 视频标签搜索:missav /ja/genres/{tag} 列表页(tag 为路由 id;Rust 侧 page 必填,缺省第 1 页) */
+export const searchVideosByTag = (tag: string, page?: number) => invokeShared<VideoListResult>('search_videos_by_tag', { tag, page: page ?? 1 })
 export const fetchVideoDetail = (code: string) => invokeShared<VideoDetail>('fetch_video_detail', { code })
 export const recordItemHistory = (
   source: string,

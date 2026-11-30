@@ -269,6 +269,7 @@ pub fn run() {
             commands::comic::fetch_bika_leaderboard,
             commands::video::fetch_video_list,
             commands::video::search_videos,
+            commands::video::search_videos_by_tag,
             commands::video::fetch_video_detail,
             commands::gateway::diag_read,
             commands::gateway::diag_clear,

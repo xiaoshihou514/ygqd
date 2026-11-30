@@ -117,6 +117,10 @@ pub struct VideoDetail {
     pub directors: Vec<MetaLink>,
     #[serde(default)]
     pub labels: Vec<MetaLink>,
+    /// 类型条目(genres 路由 id + 展示名):详情页标签点击按 id 检索,
+    /// 兼容字段 tags 只有展示名(fs1 标签或本字段的名字投影)
+    #[serde(default)]
+    pub genres: Vec<MetaLink>,
     #[serde(default)]
     pub release_date: Option<String>,
 }
@@ -139,6 +143,7 @@ impl VideoDetail {
             series: Vec::new(),
             directors: Vec::new(),
             labels: Vec::new(),
+            genres: Vec::new(),
             release_date: None,
         }
     }

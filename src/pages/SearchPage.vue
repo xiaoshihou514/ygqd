@@ -8,7 +8,7 @@ import type { ComicItem, SearchParams, SearchResult } from '@/types'
 import { interleaveSources } from '@/utils/merge'
 import { parseLikes } from '@/utils/likes'
 import { useTagBlacklist } from '@/composables/useTagBlacklist'
-import { useSearchHistory } from '@/composables/useSearchHistory'
+import { useSearchHistory, createSearchHistory } from '@/composables/useSearchHistory'
 import { useComicViewedIds } from '@/composables/useComicViewedIds'
 import type { SourceId } from '@/config/sources'
 import { parseSearchScope } from '@/config/sources'
@@ -51,6 +51,8 @@ const hasNextPage = ref(false)
 const lastParams = ref<SearchParams | null>(null)
 const { filterItems, version: blacklistVersion } = useTagBlacklist()
 const { add: addHistory } = useSearchHistory()
+// 视频范围历史与 SearchInput 同 key 单例:标签点入的检索也进同一历史
+const { add: addVideoHistory } = createSearchHistory('niacg-video-search-history')
 const fetchingProgress = ref('')
 
 /**
@@ -359,8 +361,8 @@ const sharedKeyword = ref((route.query.keyword as string | undefined) ?? '')
 // 重构笔 4c:视频范围状态机迁移 useVideoSearchScope(哨兵重绑由 MediaCollection 负责)
 const {
   videoSearchedKw, videoItems, videoHasNext, videoSearching, videoError, videoMediaItems,
-  videoSort, setVideoSort,
-  handleVideoSearch, loadMoreVideos,
+  videoSort, videoMode, setVideoSort,
+  handleVideoSearch, handleVideoTagSearch, retryVideoSearch, loadMoreVideos,
 } = useVideoSearchScope(sharedKeyword, () => {})
 
 async function handleSearch(params: SearchParams, likesFilter: number, order: string) {
@@ -387,17 +389,28 @@ async function handleSearch(params: SearchParams, likesFilter: number, order: st
   }
 }
 
-/** 最近一次按路由参数发起的搜索(keyword/show/source),用于判断回到本页时是否需要重搜 */
+/** 最近一次按路由参数发起的搜索(keyword/show/source/scope/tagid),用于判断回到本页时是否需要重搜 */
 let consumedQuerySig = ''
 function routeQuerySig(): string {
-  const { keyword, show, source } = route.query
-  return [keyword, show, source].map((v) => (typeof v === 'string' ? v : '')).join('\u0000')
+  const { keyword, show, source, scope: s, tagid } = route.query
+  return [keyword, show, source, s, tagid].map((v) => (typeof v === 'string' ? v : '')).join('\u0000')
 }
 
 function searchFromQuery() {
   const keyword = route.query.keyword as string | undefined
   if (!keyword) return
   consumedQuerySig = routeQuerySig()
+  if ((route.query.scope as string) === 'video') {
+    // 视频范围深链(详情页标签点入):带 tagid 为标签检索(genres 列表页),否则关键词检索
+    scope.value = 'video'
+    scopeScroll.video = 0
+    sharedKeyword.value = keyword
+    addVideoHistory(keyword)
+    const tagId = (route.query.tagid as string | undefined) ?? ''
+    if (tagId) void handleVideoTagSearch(tagId, keyword)
+    else void handleVideoSearch()
+    return
+  }
   // 带关键词进入(详情页标签/作者、关注页)均为漫画搜索:范围切回漫画再出结果
   scope.value = 'comic'
   const show = (route.query.show as string) || DEFAULT_SHOW
@@ -412,8 +425,10 @@ onBeforeRouteLeave(() => {
 
 onMounted(() => {
   const keyword = route.query.keyword as string | undefined
+  // 视频范围深链(keyword 可能恰与漫画末次搜索相同)不走漫画会话恢复
+  const videoQuery = (route.query.scope as string) === 'video'
   const restored = restoreSearchState()
-  if (restored && (!keyword || lastKeyword.value === keyword)) {
+  if (restored && !videoQuery && (!keyword || lastKeyword.value === keyword)) {
     consumedQuerySig = routeQuerySig()
     restoreScroll()
     return
@@ -424,10 +439,18 @@ onMounted(() => {
 
 onActivated(() => {
   const currentKeyword = route.query.keyword as string | undefined
-  if (currentKeyword && (routeQuerySig() !== consumedQuerySig || currentKeyword !== lastKeyword.value)) {
-    clearSavedState()
-    searchFromQuery()
-    return
+  if (currentKeyword) {
+    // 查询未变但用户后来又手动改过搜索词时,仍按查询重搜(漫画比末次关键词;视频比检索词与模式)
+    const videoQuery = (route.query.scope as string) === 'video'
+    const matchesCurrent = videoQuery
+      ? videoSearchedKw.value === currentKeyword &&
+        (videoMode.value === 'tag') === Boolean(route.query.tagid)
+      : currentKeyword === lastKeyword.value
+    if (routeQuerySig() !== consumedQuerySig || !matchesCurrent) {
+      clearSavedState()
+      searchFromQuery()
+      return
+    }
   }
   restoreScroll()
 })
@@ -545,7 +568,7 @@ function goToSplit() {
           :loading="videoSearching"
           @search="handleVideoSearch"
         />
-        <div class="sort-row" role="group" aria-label="排序方式">
+        <div v-if="videoMode !== 'tag'" class="sort-row" role="group" aria-label="排序方式">
           <span class="sort-label">排序</span>
           <div class="sort-chips">
             <button
@@ -561,6 +584,13 @@ function goToSplit() {
             </button>
           </div>
         </div>
+        <!-- 标签检索(详情页标签点入):genres 列表页无排序维度,改示当前标签 -->
+        <div v-else class="sort-row" role="status">
+          <span class="sort-label">标签</span>
+          <div class="sort-chips">
+            <span class="sort-chip active">{{ videoSearchedKw }}</span>
+          </div>
+        </div>
         <MediaCollection
           v-if="videoSearchedKw"
           :items="videoMediaItems"
@@ -570,11 +600,11 @@ function goToSplit() {
           :loading-more="videoSearching && videoItems.length > 0"
           :has-more="videoHasNext"
           :error="videoError"
-          empty-title="没有匹配的视频"
-          empty-message="请尝试番号、日文标题或厂商名"
+          :empty-title="videoMode === 'tag' ? '该标签下暂无视频' : '没有匹配的视频'"
+          :empty-message="videoMode === 'tag' ? '可返回详情页换个标签,或直接输入关键词搜索' : '请尝试番号、日文标题或厂商名'"
           class="scope-video-grid"
           @load-more="loadMoreVideos"
-          @retry="videoItems.length ? loadMoreVideos() : handleVideoSearch()"
+          @retry="videoItems.length ? loadMoreVideos() : retryVideoSearch()"
         />
         <div v-else class="search-intro">
           <EmptyState title="搜索视频" message="输入番号、标题或厂商名开始搜索" />
@@ -791,5 +821,11 @@ function goToSplit() {
   background: var(--color-primary);
   border-color: var(--color-primary);
   color: var(--color-on-primary);
+}
+
+/* 标签模式的当前标签指示(span 无按钮的 inline-block 默认,需显式布局) */
+span.sort-chip {
+  display: inline-flex;
+  align-items: center;
 }
 </style>

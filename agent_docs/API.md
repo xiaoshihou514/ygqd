@@ -55,6 +55,7 @@
 |---|---|---|
 | `fetch_video_list` | `page` | `VideoListResult`（fs1 最新上市；`page` 从 1 开始；300 秒缓存） |
 | `search_videos` | `keyword`, `page` | `VideoListResult`（fs1 与 missav 并发搜索合并，同番号以 fs1 为准；`page` 从 1 开始；300 秒缓存） |
+| `search_videos_by_tag` | `tag`, `page` | `VideoListResult`（标签搜索：missav `/ja/genres/{tag}` 列表页，`tag` 为路由 id/日语路径段；`page` 从 1 开始；300 秒缓存） |
 | `fetch_video_detail` | `code` | `VideoDetail`（见下述缓存与代理说明） |
 | `fetch_video_image` | `url` | `ArrayBuffer`（视频封面必须沿用 fs1 客户端请求头，尤其 Referer） |
 | `record_video_watched` | `code` | `void`（UPSERT：重复观看仅刷新观看时间戳，同番号只留一条记录） |
@@ -99,7 +100,7 @@ Rust 模型使用 `#[serde(rename_all = "camelCase")]` 保持与 TypeScript 字�
 | `PaginationInfo` | `PaginationInfo` | `current` 各源语义不一（niacg 恒 0，bika/视频为 page−1），**前端不应依赖此字段**（当前前端零消费）；翻页判断一律以 `hasNext`/`hasPrev` 为准，`total` 多数源不提供（填 0/1） |
 | `VideoCard` | `VideoCard` | `code` 为番号（小写），是视频详情的 id；中字变体带 `-chinese-subtitle` 后缀 |
 | `VideoListResult` | `VideoListResult` | `{ items: VideoCard[], pagination }` |
-| `VideoDetail` | `VideoDetail` | `m3u8` 为本地流代理地址（见 `fetch_video_detail` 说明）；`provider` 区分 fs1/missav |
+| `VideoDetail` | `VideoDetail` | `m3u8` 为本地流代理地址（见 `fetch_video_detail` 说明）；`provider` 区分 fs1/missav；`genres` 为类型条目（路由 id + 展示名），详情页标签点击按 id 走 `search_videos_by_tag`，兼容字段 `tags` 只有展示名 |
 
 翻页基准提醒：漫画系命令（`fetch_category` / `search_comics` / `fetch_comic_images` /
 `fetch_bika_leaderboard`）`page` 从 0 开始，Rust 侧内部 +1 转成源站页码；视频系命令
