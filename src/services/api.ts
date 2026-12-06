@@ -1,6 +1,6 @@
-import { invoke, type InvokeArgs } from '@tauri-apps/api/core'
+import { invoke, Channel, type InvokeArgs } from '@tauri-apps/api/core'
 import type { BikaRankTT, SourceId } from '@/config/sources'
-import type { BikaAccountStatus, BikaCredentials, BlacklistEntry, CategoryListResult, ComicDetail, ComicImagesResult, FavoriteEntry, FollowTargetEntry, FollowTargetItem, FollowedAuthor, ItemHistoryEntry, SearchParams, SearchResult, VideoDetail, VideoListResult, ViewHistoryEntry } from '../types'
+import type { AppInfo, BikaAccountStatus, BikaCredentials, BlacklistEntry, CategoryListResult, ComicDetail, ComicImagesResult, FavoriteEntry, FollowTargetEntry, FollowTargetItem, FollowWorksSnapshot, FollowedAuthor, ItemHistoryEntry, SearchParams, SearchResult, UpdateInfo, VideoDetail, VideoListResult, ViewHistoryEntry } from '../types'
 
 /**
  * 幂等读命令的在途去重:同一 command + 参数在前一次 IPC 未返回时复用同一 Promise
@@ -53,6 +53,18 @@ export const setBikaAddress = (address: string) => invoke<void>('set_bika_addres
 export const fetchFollowedAuthors = () => invoke<FollowedAuthor[]>('fetch_follows')
 export const followAuthor = (author: string) => invoke<FollowedAuthor>('follow_author', { author })
 export const unfollowAuthor = (author: string) => invoke<void>('unfollow_author', { author })
+export const fetchFollowWorksSnapshot = (authors: string[]) => invoke<FollowWorksSnapshot[]>('get_follow_works_snapshot', { authors })
+export const saveFollowWorksSnapshot = (entries: FollowWorksSnapshot[], followed: string[]) => invoke<void>('put_follow_works_snapshot', { entries, followed })
+export const fetchAppInfo = () => invoke<AppInfo>('app_info')
+export const checkUpdate = () => invoke<UpdateInfo>('check_update')
+/** 下载更新包(onProgress 收 0-100 百分比),返回本地路径供 installUpdate 使用 */
+export const downloadUpdate = (info: UpdateInfo, onProgress: (percent: number) => void) => {
+  const channel = new Channel<number>()
+  channel.onmessage = onProgress
+  return invoke<string>('download_update', { info, onProgress: channel })
+}
+/** 安装已下载的更新包:Android 调起系统安装确认;Linux 替换 AppImage 并自动重启 */
+export const installUpdate = (path: string) => invoke<void>('install_update', { path })
 export const bikaSwitchLike = (id: string) => invoke<void>('bika_switch_like', { id })
 export const bikaSwitchFavourite = (id: string) => invoke<void>('bika_switch_favourite', { id })
 export const fetchFavorites = () => invoke<FavoriteEntry[]>('fetch_favorites')

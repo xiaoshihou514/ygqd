@@ -219,10 +219,14 @@ pub(crate) async fn fetch_image_with_wreq(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // 备份导出/导入:系统原生「另存为/打开」(Android 走 SAF)+ 读写所选文件
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_fs::init());
+    // Android 安装器桥(仅安卓编译;注册 overlay 里的 ApkInstallerPlugin)
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(commands::update::apk_installer_plugin());
+    builder
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -305,6 +309,12 @@ pub fn run() {
             commands::settings::fetch_follows,
             commands::settings::follow_author,
             commands::settings::unfollow_author,
+            commands::settings::get_follow_works_snapshot,
+            commands::settings::put_follow_works_snapshot,
+            commands::update::app_info,
+            commands::update::check_update,
+            commands::update::download_update,
+            commands::update::install_update,
             commands::settings::fetch_history,
             commands::settings::record_history,
             commands::settings::fetch_blacklist,

@@ -4,6 +4,8 @@ import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { errorMessage } from '@/utils/errors'
 import { formatCount } from '@/utils/formatCount'
 import {
+  fetchFollowWorksSnapshot,
+  saveFollowWorksSnapshot,
   searchComics,
   videoFollow,
   videoFollowList,
@@ -14,6 +16,7 @@ import {
 import type { ComicItem, FollowedAuthor, FollowTargetEntry, FollowTargetItem, VideoCard } from '@/types'
 import { normalizeAuthorName } from '@/utils/title'
 import { useFollowedAuthors } from '@/composables/useFollowedAuthors'
+import { useTagBlacklist } from '@/composables/useTagBlacklist'
 import { fromComic, fromVideo } from '@/utils/mediaItem'
 import { dedupeByVideoBase } from '@/utils/videoCode'
 import MediaCollection from '@/components/MediaCollection.vue'
@@ -22,6 +25,7 @@ import LoadingSpinner from '@/components/LoadingSpinner.vue'
 
 const router = useRouter()
 const { followed, load: loadFollowedAuthors, unfollow } = useFollowedAuthors()
+const { filterItems } = useTagBlacklist()
 
 // —— 视图切换(分段控件)与滚动记忆 ——
 const tabs = [
@@ -92,6 +96,8 @@ const SESSION_BUSTER = String(Date.now())
 /** 后台刷新阈值:与后端缓存 TTL 对齐,未过期且关注名单未变时不重拉 */
 const STALE_MS = 5 * 60 * 1000
 const CONCURRENCY = 3
+/** 快照每位作者只存首页作品,封顶条数避免快照行无限膨胀 */
+const SNAPSHOT_ITEM_CAP = 60
 let nextAuthorIndex = 0
 let loadedAuthorsKey = ''
 let loadedAuthorsAt = 0
@@ -113,14 +119,15 @@ function appendUnique(target: ComicItem[], incoming: ComicItem[]) {
 const allWorks = computed<ComicItem[]>(() => {
   const merged: ComicItem[] = []
   for (const fa of followed.value) appendUnique(merged, authorWorks.value[fa.author]?.items ?? [])
-  return merged.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0))
+  // 与首页/搜索一致过标签黑名单(渲染期过滤,黑名单变更即时生效,快照/分页状态不动)
+  return filterItems(merged.sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0)))
 })
 
 // 关注页两组统一交互:对象芯片点选看作品(漫画多一个「全部」),× 取消关注
 const selectedComicAuthor = ref<string | null>(null)
 const allWorkItems = computed(() => {
   const author = selectedComicAuthor.value
-  const list = author ? (authorWorks.value[author]?.items ?? []) : allWorks.value
+  const list = author ? filterItems(authorWorks.value[author]?.items ?? []) : allWorks.value
   return list.map((c) => fromComic(c))
 })
 const hasMoreWorks = computed(() =>
@@ -138,6 +145,61 @@ async function loadFollows() {
   } finally {
     authorsReady.value = true
   }
+}
+
+/** 快照载荷:每位作者首页作品 + 双源分页状态(JSON 存 follow_works_snapshot.payload) */
+interface AuthorWorksPayload {
+  items: ComicItem[]
+  niacg: SourcePageState
+  bika: SourcePageState
+}
+
+/**
+ * 冷启动恢复上次抓取快照(stale-while-revalidate):命中即秒显,
+ * 返回是否恢复成功;loadedAuthorsAt 取最旧快照时间,新鲜度判断偏保守
+ */
+async function restoreSnapshot(): Promise<boolean> {
+  if (followed.value.length === 0) return false
+  try {
+    const entries = await fetchFollowWorksSnapshot(followed.value.map((f) => f.author))
+    const restored: Record<string, AuthorWorksState> = {}
+    let oldest = Infinity
+    for (const entry of entries) {
+      try {
+        const payload = JSON.parse(entry.payload) as AuthorWorksPayload
+        restored[entry.author] = { ...payload, loading: false }
+        oldest = Math.min(oldest, entry.fetchedAt)
+      } catch {
+        // 单条快照损坏不影响其余作者
+      }
+    }
+    if (Object.keys(restored).length === 0) return false
+    authorWorks.value = restored
+    loadedAuthorsKey = authorsKey()
+    loadedAuthorsAt = oldest
+    return true
+  } catch (e) {
+    console.error('[following]', errorMessage(e))
+    return false
+  }
+}
+
+/** 抓取完成后落盘快照(失败/空结果的作者跳过,保留其旧快照;已取关作者由后端清理) */
+function persistSnapshot(): void {
+  const entries = followed.value.flatMap((fa) => {
+    const state = authorWorks.value[fa.author]
+    if (!state || state.items.length === 0) return []
+    const payload: AuthorWorksPayload = {
+      items: state.items.slice(0, SNAPSHOT_ITEM_CAP),
+      niacg: state.niacg,
+      bika: state.bika,
+    }
+    return [{ author: fa.author, payload: JSON.stringify(payload), fetchedAt: Date.now() }]
+  })
+  void saveFollowWorksSnapshot(
+    entries,
+    followed.value.map((f) => f.author),
+  ).catch((e) => console.error('[following]', errorMessage(e)))
 }
 
 async function fetchAuthorPage(
@@ -225,6 +287,7 @@ async function loadAllAuthors(mode: 'initial' | 'refresh' | 'background' = 'init
   bikaHint.value = bikaNeedsLogin ? '部分内容源未连接,可在设置中登录后查看更多作品' : ''
   syncing.value = false
   syncProgress.value = ''
+  persistSnapshot()
 }
 
 /** 作者轮转翻页:每次取下一位仍有下一页的作者,niacg 优先、bika 次之 */
@@ -467,7 +530,11 @@ function handleRefresh() {
 onMounted(async () => {
   // 两组并行加载(首条出现时间优化)
   await Promise.all([loadFollows(), loadVideoFollows()])
-  await loadAllAuthors('initial')
+  // 冷启动先还原落盘快照秒显;快照新鲜(未过 STALE_MS)则不再重拉,
+  // 否则带旧列表后台静默刷新(不闪骨架)
+  const restored = await restoreSnapshot()
+  if (restored && Date.now() - loadedAuthorsAt <= STALE_MS) return
+  await loadAllAuthors(restored ? 'background' : 'initial')
 })
 
 // 离开路由时 DOM 尚在,记录的 scrollY 可靠(deactivated 时页面已移出文档)

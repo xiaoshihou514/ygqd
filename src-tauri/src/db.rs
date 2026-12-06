@@ -87,6 +87,7 @@ const MIGRATIONS: &[Migration] = &[
     migrate_v1_baseline,
     migrate_v2_order_indexes,
     migrate_v3_normalize_author_names,
+    migrate_v4_follow_works_snapshot,
 ];
 
 /// 按 `PRAGMA user_version` 执行尚未应用的迁移。
@@ -214,6 +215,14 @@ fn migrate_v3_normalize_author_names(db: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// v4:关注页作者作品快照表。冷启动先渲染上次抓取结果(stale-while-revalidate),
+/// 后台静默刷新;进程内 TTL 缓存重启即失效,快照落盘不受重启影响
+fn migrate_v4_follow_works_snapshot(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS follow_works_snapshot(author TEXT PRIMARY KEY, payload TEXT NOT NULL, fetched_at INTEGER NOT NULL);",
+    )
+}
+
 // ── 哔咔作者关注(FollowedAuthor 接口,实现落在 follow_target) ──
 
 pub fn follows(db: &Connection) -> Result<Vec<FollowedAuthor>, String> {
@@ -262,6 +271,78 @@ pub fn unfollow(db: &Connection, author: &str) -> Result<(), String> {
         "DELETE FROM followed_authors WHERE author=?1",
         [author],
     )?;
+    exec(
+        &tx,
+        "DELETE FROM follow_works_snapshot WHERE author=?1",
+        [author],
+    )?;
+    tx.commit().or_msg()
+}
+
+// ── 关注页作者作品快照(follow_works_snapshot;payload 为前端约定的 JSON) ──
+
+/// 按当前关注名单逐位读取快照(无快照的作者跳过)
+pub fn follow_works_snapshot_fetch(
+    db: &Connection,
+    authors: &[String],
+) -> Result<Vec<FollowWorksSnapshot>, String> {
+    let mut out = Vec::with_capacity(authors.len());
+    for author in authors {
+        let entry = db
+            .prepare_cached("SELECT payload,fetched_at FROM follow_works_snapshot WHERE author=?1")
+            .and_then(|mut statement| {
+                statement.query_row([author], |r| {
+                    Ok(FollowWorksSnapshot {
+                        author: author.clone(),
+                        payload: r.get(0)?,
+                        fetched_at: r.get(1)?,
+                    })
+                })
+            })
+            .optional()
+            .or_msg()?;
+        if let Some(entry) = entry {
+            out.push(entry);
+        }
+    }
+    Ok(out)
+}
+
+/// 覆盖写入快照:事务内 upsert 本轮抓取成功的条目,并清掉已取关作者的旧行
+pub fn follow_works_snapshot_save(
+    db: &Connection,
+    entries: &[FollowWorksSnapshot],
+    followed: &[String],
+) -> Result<(), String> {
+    let tx = db.unchecked_transaction().or_msg()?;
+    let stored: Vec<String> = {
+        let mut statement = tx
+            .prepare_cached("SELECT author FROM follow_works_snapshot")
+            .or_msg()?;
+        let rows = statement
+            .query_map([], |r| r.get(0))
+            .or_msg()?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .or_msg()?;
+        rows
+    };
+    for author in stored {
+        if !followed.contains(&author) {
+            exec(
+                &tx,
+                "DELETE FROM follow_works_snapshot WHERE author=?1",
+                [&author],
+            )?;
+        }
+    }
+    for entry in entries {
+        exec(
+            &tx,
+            "INSERT INTO follow_works_snapshot(author,payload,fetched_at) VALUES(?1,?2,?3)
+             ON CONFLICT(author) DO UPDATE SET payload=excluded.payload, fetched_at=excluded.fetched_at",
+            params![entry.author, entry.payload, entry.fetched_at],
+        )?;
+    }
     tx.commit().or_msg()
 }
 
@@ -703,6 +784,63 @@ mod tests {
         // 重复初始化不报错、不改版本
         init(&db).unwrap();
         assert_eq!(user_version(&db), MIGRATIONS.len() as i64);
+    }
+
+    /// 快照读写:按关注名单读取、upsert 覆盖、清理已取关作者的旧行
+    #[test]
+    fn follow_works_snapshot_roundtrip_and_prune() {
+        let db = fresh();
+        let entry = |author: &str, payload: &str, at: i64| FollowWorksSnapshot {
+            author: author.into(),
+            payload: payload.into(),
+            fetched_at: at,
+        };
+        let followed = || vec!["甲".to_string(), "乙".to_string()];
+
+        follow_works_snapshot_save(&db, &[entry("甲", "{\"items\":[]}", 1)], &followed()).unwrap();
+        // 无快照的作者跳过;按请求名单过滤
+        let got = follow_works_snapshot_fetch(&db, &followed()).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].author, "甲");
+        assert_eq!(got[0].payload, "{\"items\":[]}");
+        assert_eq!(got[0].fetched_at, 1);
+
+        // upsert 覆盖同作者、追加新作者
+        follow_works_snapshot_save(
+            &db,
+            &[entry("甲", "v2", 2), entry("乙", "v1", 3)],
+            &followed(),
+        )
+        .unwrap();
+        let got = follow_works_snapshot_fetch(&db, &followed()).unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].payload, "v2");
+        assert_eq!(got[0].fetched_at, 2);
+
+        // 取关「乙」后保存:旧行被清掉
+        follow_works_snapshot_save(&db, &[entry("甲", "v3", 4)], &["甲".to_string()]).unwrap();
+        let got = follow_works_snapshot_fetch(&db, &followed()).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].author, "甲");
+    }
+
+    /// 取关命令连带删除该作者的快照
+    #[test]
+    fn unfollow_removes_works_snapshot() {
+        let db = fresh();
+        follow(&db, "作者").unwrap();
+        follow_works_snapshot_save(
+            &db,
+            &[FollowWorksSnapshot {
+                author: "作者".into(),
+                payload: "{}".into(),
+                fetched_at: 1,
+            }],
+            &["作者".to_string()],
+        )
+        .unwrap();
+        unfollow(&db, "作者").unwrap();
+        assert_eq!(count(&db, "SELECT COUNT(*) FROM follow_works_snapshot"), 0);
     }
 
     /// 最早期库:单源 view_history、无 thumbnail 的 item_history、旧作者关注表

@@ -142,6 +142,39 @@ pub struct FollowedAuthor {
     pub last_checked_at: i64,
 }
 
+/// 关注作者的作品快照(follow_works_snapshot 行;payload 为前端约定的 JSON,后端不透析)
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FollowWorksSnapshot {
+    pub author: String,
+    pub payload: String,
+    pub fetched_at: i64,
+}
+
+/// 应用构建信息(「关于」区与更新检测用;built_at 为构建时间 epoch 毫秒,未知为 None)
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    pub version: String,
+    pub commit: String,
+    pub built_at: Option<i64>,
+    /// "android" / "linux"
+    pub platform: String,
+}
+
+/// nightly 更新检查结果(资产时间同样为 epoch 毫秒;download_update 也接收回本结构)
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub update_available: bool,
+    pub latest_commit: String,
+    pub built_at: Option<i64>,
+    pub asset_name: String,
+    pub size: u64,
+    pub download_url: String,
+    pub sha256_url: String,
+}
+
 /// 漫画浏览记录(view_history 行)
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

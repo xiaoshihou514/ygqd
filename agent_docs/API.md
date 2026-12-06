@@ -41,7 +41,13 @@
 | `remove_favorite` | `source`, `comicId` | `void`（bika 源同时同步服务器） |
 | `fetch_follows` | — | `FollowedAuthor[]` |
 | `follow_author` | `author` | `FollowedAuthor` |
-| `unfollow_author` | `author` | `void` |
+| `unfollow_author` | `author` | `void`（连带删除该作者的作品快照） |
+| `get_follow_works_snapshot` | `authors` | `FollowWorksSnapshot[]`（关注页作品快照；`payload` 为前端约定的 JSON，后端不透析） |
+| `put_follow_works_snapshot` | `entries`, `followed` | `void`（upsert 本轮抓取成功的条目，并清掉不在 `followed` 名单里的旧行） |
+| `app_info` | — | `AppInfo`（version / commit / builtAt / platform，构建信息由 build.rs 注入） |
+| `check_update` | — | `UpdateInfo`（查 nightly 预发布；commit 主判、资产时间兜底） |
+| `download_update` | `info`, `onProgress` | `string`（下载到 cacheDir/updates，Channel 回传 0-100 进度，sha256 校验） |
+| `install_update` | `path` | `void`（Android 经 PackageInstaller 会话调起系统安装；Linux 替换 AppImage 并重启） |
 | `fetch_history` | `limit` | `ViewHistoryEntry[]` |
 | `record_history` | `entry` | `void` |
 | `fetch_blacklist` | — | `BlacklistEntry[]` |

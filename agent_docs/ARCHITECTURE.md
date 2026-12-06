@@ -91,6 +91,15 @@ Vue 页面/组件 ──invoke──▶ Rust commands ──▶ sources/* 抓取
   地址，永不直连上游 CDN（其校验 Referer 且拒绝浏览器 TLS 栈）；封面组件
   经 IPC 取回二进制，不走代理 URL。
 - `models.rs` / `db.rs`：IPC 数据模型；建表与迁移。
+- `commands/update.rs`：应用内更新。build.rs 注入构建信息（`YGQD_COMMIT` /
+  `YGQD_BUILD_EPOCH_MS` 环境变量优先，本地回退 `git rev-parse` / `git log`，
+  CI 无需改动即可生效）。检查更新读 nightly 预发布（release body 记录构建
+  commit,commit 主判、资产 `updated_at` 兜底）;`download_update` 流式下载到
+  cacheDir/updates,Channel 回传进度,sha256 旁挂资产校验;`install_update`
+  Android 经内部插件 `apk-installer` 调到 overlay 的
+  `ApkInstallerPlugin.kt`(PackageInstaller 会话,API 21+ 无需 FileProvider,
+  权限 REQUEST_INSTALL_PACKAGES 由 apply-android-overlay.mjs 登记),
+  Linux 仅 AppImage 形态原位替换并重启。
 
 ### 数据库（应用数据目录 `ygqd.db`，bundled SQLite）
 
@@ -101,6 +110,7 @@ Vue 页面/组件 ──invoke──▶ Rust commands ──▶ sources/* 抓取
 | `video_watched` | code；视频已看记录 |
 | `novel_series` / `novel_progress` | **已废弃保留**（小说板块删除后不再读写；用户设备存量数据不动，留恢复余地） |
 | `follow_target` / `tag_blacklist` / `item_history` | 关注目标（漫画作者+视频厂商/女优）/ 标签黑名单（mode 区分）/ 全局历史时间线 |
+| `follow_works_snapshot` | author；关注页作者作品快照（首页作品 JSON）。冷启动先渲染快照再后台静默刷新（stale-while-revalidate），弥补进程内 TTL 缓存重启即失效的空窗；抓取失败/空结果的作者不覆盖旧快照，取关连带删行 |
 | `bika_account` / `bika_address` | 哔咔凭据 / 分流地址（单行） |
 
 ## 关键约定

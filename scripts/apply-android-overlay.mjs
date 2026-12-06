@@ -7,6 +7,8 @@
 // 当前 overlay 内容:
 // - GatewayActivity.kt:小说源网关的独立 Activity(原因见该文件头注释)
 // - AndroidManifest.xml 里登记 GatewayActivity(独立任务栈、不进最近任务)
+// - ApkInstallerPlugin.kt:应用内更新的安装桥(PackageInstaller 会话,见该文件头注释)
+// - AndroidManifest.xml 里登记 REQUEST_INSTALL_PACKAGES(应用内更新覆盖安装)
 import { cp, readFile, writeFile } from 'node:fs/promises'
 
 const root = new URL('../src-tauri/', import.meta.url)
@@ -40,7 +42,19 @@ if (!manifest.includes('.GatewayActivity"')) {
     throw new Error('Could not find </application> in AndroidManifest.xml.')
   }
   manifest = manifest.replace(marker, `${gatewayActivity}${marker}`)
-  await writeFile(manifestPath, manifest)
 }
 
-console.log('Android overlay applied (GatewayActivity).')
+// 3. 应用内更新:覆盖安装权限(已登记则跳过)
+const installPermission =
+  '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
+if (!manifest.includes('REQUEST_INSTALL_PACKAGES')) {
+  const marker = '    <application'
+  if (!manifest.includes(marker)) {
+    throw new Error('Could not find <application> in AndroidManifest.xml.')
+  }
+  manifest = manifest.replace(marker, `${installPermission}\n${marker}`)
+}
+
+await writeFile(manifestPath, manifest)
+
+console.log('Android overlay applied (GatewayActivity, ApkInstallerPlugin).')

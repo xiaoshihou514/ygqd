@@ -105,6 +105,33 @@ export interface FollowedAuthor {
   lastCheckedAt: number
 }
 
+/** 关注作者作品快照(follow_works_snapshot 行;payload 为关注页约定的 JSON) */
+export interface FollowWorksSnapshot {
+  author: string
+  payload: string
+  fetchedAt: number
+}
+
+/** 应用构建信息(设置页「关于」区) */
+export interface AppInfo {
+  version: string
+  commit: string
+  /** 构建时间(epoch 毫秒;未知为 null) */
+  builtAt: number | null
+  platform: 'android' | 'linux'
+}
+
+/** nightly 更新检查结果 */
+export interface UpdateInfo {
+  updateAvailable: boolean
+  latestCommit: string
+  builtAt: number | null
+  assetName: string
+  size: number
+  downloadUrl: string
+  sha256Url: string
+}
+
 export interface ViewHistoryEntry {
   source: SourceId
   comicId: string

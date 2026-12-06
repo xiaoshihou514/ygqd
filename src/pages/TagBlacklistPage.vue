@@ -8,15 +8,19 @@ import {
   bikaLogin,
   bikaLogout,
   bikaStatus,
+  checkUpdate,
   diagClear,
   diagRead,
+  downloadUpdate,
+  fetchAppInfo,
   fetchBikaAddresses,
   getBikaAddress,
+  installUpdate,
   setBikaAddress,
 } from '@/services/api'
 import { datedJsonFilename, exportJson, pickJsonText, type ExportResult } from '@/utils/exportJson'
 import { applyBackup, buildBackup, describeImport, parseBackup } from '@/utils/backup'
-import type { BlacklistMode } from '@/types'
+import type { AppInfo, BlacklistMode, UpdateInfo } from '@/types'
 
 const { entries, count, add, remove, updateMode } = useTagBlacklist()
 const { current, setTheme } = useTheme()
@@ -28,7 +32,7 @@ const CONFIRM_MS = 3000
 
 // ---------- 分组状态提示(统一:成功淡出、错误常驻) ----------
 
-type FlashKey = 'bika' | 'address' | 'blacklist' | 'export' | 'diag'
+type FlashKey = 'bika' | 'address' | 'blacklist' | 'export' | 'diag' | 'update'
 type FlashTone = 'success' | 'error'
 interface Flash {
   text: string
@@ -227,7 +231,83 @@ onMounted(async () => {
     bikaAccountEmail.value = status.value.email
   }
   if (address.status === 'fulfilled') bikaAddress.value = address.value
+  fetchAppInfo().then((i) => (appInfo.value = i)).catch(() => {})
 })
+
+// ---------- 关于(版本展示 + nightly 一键更新) ----------
+
+const appInfo = ref<AppInfo | null>(null)
+/** 检查到有更新时暂存结果,按钮变为「一键更新」 */
+const updateInfo = ref<UpdateInfo | null>(null)
+type UpdatePhase = 'idle' | 'checking' | 'downloading' | 'installing'
+const updatePhase = ref<UpdatePhase>('idle')
+const updateProgress = ref(0)
+
+const shortCommit = (commit: string) => (commit && commit !== 'dev' ? commit.slice(0, 7) : 'dev')
+const formatDate = (ms: number | null) => {
+  if (!ms) return ''
+  const d = new Date(ms)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+const versionLine = computed(() => {
+  const info = appInfo.value
+  if (!info) return ''
+  return [`v${info.version}`, shortCommit(info.commit), formatDate(info.builtAt)]
+    .filter(Boolean)
+    .join(' · ')
+})
+
+const updateButtonLabel = computed(() => {
+  switch (updatePhase.value) {
+    case 'checking':
+      return '正在检查更新…'
+    case 'downloading':
+      return `正在下载 ${updateProgress.value}%`
+    case 'installing':
+      return '正在调起安装…'
+  }
+  const info = updateInfo.value
+  if (info) return `一键更新(${formatDate(info.builtAt) || shortCommit(info.latestCommit)})`
+  return '检查更新'
+})
+
+async function handleCheckUpdate() {
+  if (updatePhase.value !== 'idle') return
+  clearFlash('update')
+  updatePhase.value = 'checking'
+  updateInfo.value = null
+  try {
+    const info = await checkUpdate()
+    if (info.updateAvailable) updateInfo.value = info
+    else showFlash('update', '已是最新')
+  } catch (e) {
+    showFlash('update', errorMessage(e) || '检查更新失败', 'error')
+  } finally {
+    updatePhase.value = 'idle'
+  }
+}
+
+async function handleUpdate() {
+  const info = updateInfo.value
+  if (!info || updatePhase.value !== 'idle') return
+  clearFlash('update')
+  updatePhase.value = 'downloading'
+  updateProgress.value = 0
+  try {
+    const path = await downloadUpdate(info, (percent) => (updateProgress.value = percent))
+    updatePhase.value = 'installing'
+    await installUpdate(path)
+    // Android 由系统安装确认接管;Linux 替换后自动重启,正常走不到这里
+    showFlash('update', '已调起系统安装,请在弹窗中确认')
+    updateInfo.value = null
+  } catch (e) {
+    showFlash('update', errorMessage(e) || '更新失败,请重试', 'error')
+  } finally {
+    updatePhase.value = 'idle'
+  }
+}
 
 // ---------- 标签黑名单 ----------
 
@@ -700,6 +780,34 @@ async function copyDiag() {
             </Transition>
           </div>
           <p class="group-footer">视频加载失败时，这里的日志可用于定位问题。</p>
+        </section>
+
+        <!-- 关于 -->
+        <section class="group-section" aria-labelledby="settings-about">
+          <h2 id="settings-about" class="group-header">关于</h2>
+          <div class="group">
+            <div class="row">
+              <span class="row-label">版本</span>
+              <span class="row-value ellipsis">{{ versionLine || '读取中…' }}</span>
+            </div>
+            <button
+              type="button"
+              class="row row-btn"
+              :class="{ accent: !!updateInfo }"
+              :disabled="updatePhase !== 'idle'"
+              @click="updateInfo ? handleUpdate() : handleCheckUpdate()"
+            >
+              {{ updateButtonLabel }}
+            </button>
+          </div>
+          <div class="status-slot" aria-live="polite">
+            <Transition name="flash" mode="out-in">
+              <p v-if="flash.update" :key="flash.update.text" class="status" :class="flash.update.tone">
+                {{ flash.update.text }}
+              </p>
+            </Transition>
+          </div>
+          <p class="group-footer">更新来自 nightly 滚动构建；下载完成后自动校验并调起系统安装（Android）或替换重启（Linux）。</p>
         </section>
       </div>
     </div>

@@ -63,6 +63,25 @@ pub(crate) fn unfollow_author(author: String, state: State<'_, AppState>) -> Res
     state.with_db(|c| db::unfollow(c, &author))
 }
 
+/// 关注页作者作品快照:读取(冷启动秒显上次结果,前端按 payload JSON 还原)
+#[tauri::command(async)]
+pub(crate) fn get_follow_works_snapshot(
+    authors: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<FollowWorksSnapshot>, String> {
+    state.with_db(|c| db::follow_works_snapshot_fetch(c, &authors))
+}
+
+/// 写入本轮抓取成功的快照;同时清掉已取关作者的旧快照
+#[tauri::command(async)]
+pub(crate) fn put_follow_works_snapshot(
+    entries: Vec<FollowWorksSnapshot>,
+    followed: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.with_db(|c| db::follow_works_snapshot_save(c, &entries, &followed))
+}
+
 #[tauri::command(async)]
 pub(crate) fn fetch_history(
     limit: i64,
