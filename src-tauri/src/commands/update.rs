@@ -288,12 +288,12 @@ pub(crate) fn install_update(path: String, app: AppHandle) -> Result<(), String>
 }
 
 /// Android 安装器桥:Rust 侧注册的内部插件,command 经其拿到 Kotlin
-/// `ApkInstallerPlugin` 句柄(FileProvider + 系统安装 Intent 都在 Kotlin 侧)
+/// `ApkInstallerPlugin` 句柄(PackageInstaller 会话在 Kotlin 侧)
 #[cfg(target_os = "android")]
 pub(crate) struct ApkInstaller(tauri::plugin::PluginHandle<tauri::Wry>);
 
 #[cfg(target_os = "android")]
-pub(crate) fn apk_installer_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+pub(crate) fn apk_installer_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("apk-installer")
         .setup(|app, api| {
             let handle = api.register_android_plugin("com.niacg.ygqd", "ApkInstallerPlugin")?;
