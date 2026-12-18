@@ -9,6 +9,7 @@
 // - AndroidManifest.xml 里登记 GatewayActivity(独立任务栈、不进最近任务)
 // - ApkInstallerPlugin.kt:应用内更新的安装桥(PackageInstaller 会话,见该文件头注释)
 // - AndroidManifest.xml 里登记 REQUEST_INSTALL_PACKAGES(应用内更新覆盖安装)
+//   与 InstallResultReceiver(拉起系统安装确认弹窗)
 import { cp, readFile, writeFile } from 'node:fs/promises'
 
 const root = new URL('../src-tauri/', import.meta.url)
@@ -53,6 +54,19 @@ if (!manifest.includes('REQUEST_INSTALL_PACKAGES')) {
     throw new Error('Could not find <application> in AndroidManifest.xml.')
   }
   manifest = manifest.replace(marker, `${installPermission}\n${marker}`)
+}
+
+// 4. 应用内更新:安装会话状态接收器(系统安装确认弹窗由它拉起;已登记则跳过)
+const installReceiver = `        <receiver
+            android:name=".InstallResultReceiver"
+            android:exported="false" />
+`
+if (!manifest.includes('.InstallResultReceiver')) {
+  const marker = '    </application>'
+  if (!manifest.includes(marker)) {
+    throw new Error('Could not find </application> in AndroidManifest.xml.')
+  }
+  manifest = manifest.replace(marker, `${installReceiver}${marker}`)
 }
 
 await writeFile(manifestPath, manifest)
