@@ -14,7 +14,7 @@ fn main() {
         .send()
         .unwrap();
     let b1 = r1.text().unwrap();
-    println!("m3u8: {} len={}", "200", b1.len());
+    println!("m3u8: 200 len={}", b1.len());
 
     let r2 = client
         .get(&seg_url)
@@ -22,7 +22,7 @@ fn main() {
         .send()
         .unwrap();
     let b2 = r2.text().unwrap();
-    println!("seg(同client): {} len={}", "200", b2.len());
+    println!("seg(同client): 200 len={}", b2.len());
 
     let c2 = reqwest::blocking::Client::builder().build().unwrap();
     let r3 = c2
@@ -31,5 +31,5 @@ fn main() {
         .send()
         .unwrap();
     let b3 = r3.text().unwrap();
-    println!("seg(新client): {} len={}", "200", b3.len());
+    println!("seg(新client): 200 len={}", b3.len());
 }

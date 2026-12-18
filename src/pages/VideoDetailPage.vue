@@ -8,7 +8,7 @@ import { useRoute, useRouter } from 'vue-router'
 import '@videojs/html/video/player'
 import '@videojs/html/video/skin'
 import '@videojs/html/media/hlsjs-video'
-// <media-i18n> 提供界面语言,zh-CN 内置语言包按需懒加载
+// <media-i18n> 提供界面语言,各语言包由 rolldown 拆成独立 chunk 按需懒加载
 import '@videojs/html/i18n'
 import type { HlsJsAdapter } from '@videojs/hlsjs-video'
 

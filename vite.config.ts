@@ -27,4 +27,9 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  build: {
+    // VideoDetailPage 为路由级懒加载 chunk,内含 video.js 播放器 + hls.js 引擎
+    // (~920 kB min / 255 kB gzip),不阻塞首屏;语言包已按语言拆 chunk 懒加载
+    chunkSizeWarningLimit: 1000,
+  },
 })
