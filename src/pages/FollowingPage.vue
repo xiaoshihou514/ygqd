@@ -93,16 +93,22 @@ const loadingMore = ref(false)
 let syncCacheBuster = ''
 /** 会话级 buster:进页面时命中后端 5 分钟缓存,避开 niacg 搜索限速的串行等待 */
 const SESSION_BUSTER = String(Date.now())
-/** 后台刷新阈值:与后端缓存 TTL 对齐,未过期且关注名单未变时不重拉 */
+/** 后台刷新阈值:与后端缓存 TTL 对齐,作者快照未过期不重拉 */
 const STALE_MS = 5 * 60 * 1000
 const CONCURRENCY = 3
 /** 快照每位作者只存首页作品,封顶条数避免快照行无限膨胀 */
 const SNAPSHOT_ITEM_CAP = 60
+/** 首屏/每次扩窗渲染的卡片数;哨兵先扩窗、窗口用尽后才请求下一页 */
+const RENDER_STEP = 60
 let nextAuthorIndex = 0
-let loadedAuthorsKey = ''
-let loadedAuthorsAt = 0
+/** 每位作者最近一次成功同步时刻(会话内内存态 + 快照恢复);缺省 0=从未同步 */
+const authorSyncedAt: Record<string, number> = {}
 
-const authorsKey = () => followed.value.map((f) => f.author).join('\n')
+/** 快照缺失或超过 STALE_MS 的作者(后台静默刷新只补这部分,不再全量重拉) */
+function staleFollows(): FollowedAuthor[] {
+  const now = Date.now()
+  return followed.value.filter((f) => now - (authorSyncedAt[f.author] ?? 0) > STALE_MS)
+}
 const comicKey = (item: ComicItem) => `${item.source}:${item.id}`
 
 /** 去重追加(原地修改 target) */
@@ -130,6 +136,15 @@ const allWorkItems = computed(() => {
   const list = author ? filterItems(authorWorks.value[author]?.items ?? []) : allWorks.value
   return list.map((c) => fromComic(c))
 })
+
+// 渲染窗口:快照/全量列表可能上千条,首屏只挂 RENDER_STEP 张卡片,
+// 哨兵先扩窗(纯本地,瞬间完成),窗口用尽后才请求下一页
+const renderCount = ref(RENDER_STEP)
+const visibleWorkItems = computed(() => allWorkItems.value.slice(0, renderCount.value))
+const hasMoreLocal = computed(() => renderCount.value < allWorkItems.value.length)
+watch(selectedComicAuthor, () => {
+  renderCount.value = RENDER_STEP
+})
 const hasMoreWorks = computed(() =>
   followed.value.some((fa) => {
     const state = authorWorks.value[fa.author]
@@ -156,27 +171,24 @@ interface AuthorWorksPayload {
 
 /**
  * 冷启动恢复上次抓取快照(stale-while-revalidate):命中即秒显,
- * 返回是否恢复成功;loadedAuthorsAt 取最旧快照时间,新鲜度判断偏保守
+ * 返回是否恢复成功;每位作者的快照时间记入 authorSyncedAt 供按需补拉
  */
 async function restoreSnapshot(): Promise<boolean> {
   if (followed.value.length === 0) return false
   try {
     const entries = await fetchFollowWorksSnapshot(followed.value.map((f) => f.author))
     const restored: Record<string, AuthorWorksState> = {}
-    let oldest = Infinity
     for (const entry of entries) {
       try {
         const payload = JSON.parse(entry.payload) as AuthorWorksPayload
         restored[entry.author] = { ...payload, loading: false }
-        oldest = Math.min(oldest, entry.fetchedAt)
+        authorSyncedAt[entry.author] = entry.fetchedAt
       } catch {
         // 单条快照损坏不影响其余作者
       }
     }
     if (Object.keys(restored).length === 0) return false
     authorWorks.value = restored
-    loadedAuthorsKey = authorsKey()
-    loadedAuthorsAt = oldest
     return true
   } catch (e) {
     console.error('[following]', errorMessage(e))
@@ -194,7 +206,7 @@ function persistSnapshot(): void {
       niacg: state.niacg,
       bika: state.bika,
     }
-    return [{ author: fa.author, payload: JSON.stringify(payload), fetchedAt: Date.now() }]
+    return [{ author: fa.author, payload: JSON.stringify(payload), fetchedAt: authorSyncedAt[fa.author] ?? Date.now() }]
   })
   void saveFollowWorksSnapshot(
     entries,
@@ -225,24 +237,29 @@ async function fetchAuthorPage(
 }
 
 /**
- * 拉取全部关注作者的首页作品。
+ * 拉取关注作者的首页作品。
  * - initial:首次进入,逐个作者渐进展示,命中会话缓存
- * - refresh:用户点刷新,强制绕过缓存,保留旧列表直到新结果就绪(不闪骨架)
- * - background:keep-alive 返回时静默刷新,同上但不显示进度文案
+ * - refresh:用户点刷新,强制绕过缓存全量重拉,保留旧列表直到新结果就绪(不闪骨架)
+ * - background:keep-alive 返回时静默刷新,同上但不显示进度文案;
+ *   传入 only 时只补拉过期/缺失的作者并并入现有状态(不再全量重拉)
  */
-async function loadAllAuthors(mode: 'initial' | 'refresh' | 'background' = 'initial') {
+async function loadAllAuthors(mode: 'initial' | 'refresh' | 'background' = 'initial', only?: FollowedAuthor[]) {
   if (syncing.value || followed.value.length === 0) return
-  const keepItems = mode !== 'initial' && allWorks.value.length > 0
+  const queue = [...(only ?? followed.value)]
+  if (queue.length === 0) return
+  const partial = !!only
+  const keepItems = mode !== 'initial' && (allWorks.value.length > 0 || partial)
   const showProgress = mode !== 'background'
   syncing.value = true
   syncCacheBuster = mode === 'refresh' ? String(Date.now()) : SESSION_BUSTER
-  loadedAuthorsKey = authorsKey()
-  loadedAuthorsAt = Date.now()
   nextAuthorIndex = 0
 
-  // 保留旧列表时写入独立对象、结束后整体替换;否则直接写响应式对象渐进展示
+  // 保留旧列表时写入独立对象、结束后整体替换;否则直接写响应式对象渐进展示;
+  // 部分补拉(only)在现有状态的浅拷贝上覆盖对应作者
   let target: Record<string, AuthorWorksState>
-  if (keepItems) {
+  if (partial) {
+    target = { ...authorWorks.value }
+  } else if (keepItems) {
     target = {}
   } else {
     authorWorks.value = {}
@@ -251,7 +268,6 @@ async function loadAllAuthors(mode: 'initial' | 'refresh' | 'background' = 'init
 
   let niacgFailed = false
   let bikaNeedsLogin = false
-  const queue = [...followed.value]
   const total = queue.length
   let done = 0
   const worker = async () => {
@@ -269,13 +285,19 @@ async function loadAllAuthors(mode: 'initial' | 'refresh' | 'background' = 'init
         COMIC_SOURCES.map((source) => fetchAuthorPage(author, source, 0, state)),
       )
       state.loading = false
+      let anyOk = false
       settled.forEach((result, index) => {
-        if (result.status === 'fulfilled') return
+        if (result.status === 'fulfilled') {
+          anyOk = true
+          return
+        }
         const source = COMIC_SOURCES[index]!
         state[source].hasNext = false
         if (source === 'niacg') niacgFailed = true
         else if (String(result.reason).includes('登录')) bikaNeedsLogin = true
       })
+      // 至少一个源成功才记同步时刻;全失败的作者留待下次补拉
+      if (anyOk) authorSyncedAt[author.author] = Date.now()
       done++
       if (showProgress) syncProgress.value = `正在加载 ${total} 位作者的作品(${done}/${total})`
     }
@@ -308,6 +330,11 @@ function pickNextAuthorPage() {
 
 async function loadNextPage() {
   if (loadingMore.value || syncing.value || followed.value.length === 0) return
+  // 本地窗口未用尽时只扩窗,不发请求
+  if (hasMoreLocal.value) {
+    renderCount.value += RENDER_STEP
+    return
+  }
   const next = pickNextAuthorPage()
   if (!next) return
 
@@ -332,7 +359,6 @@ async function unfollowAuthor(author: string) {
   if (selectedComicAuthor.value === author) selectedComicAuthor.value = null
   try {
     await unfollow(author)
-    loadedAuthorsKey = authorsKey()
   } catch (e) {
     followed.value = prev
     notice.value = `取消关注失败:${errorMessage(e)}`
@@ -530,11 +556,11 @@ function handleRefresh() {
 onMounted(async () => {
   // 两组并行加载(首条出现时间优化)
   await Promise.all([loadFollows(), loadVideoFollows()])
-  // 冷启动先还原落盘快照秒显;快照新鲜(未过 STALE_MS)则不再重拉,
-  // 否则带旧列表后台静默刷新(不闪骨架)
+  // 冷启动先还原落盘快照秒显;按作者粒度判断新鲜度,只补拉过期/缺失的作者
   const restored = await restoreSnapshot()
-  if (restored && Date.now() - loadedAuthorsAt <= STALE_MS) return
-  await loadAllAuthors(restored ? 'background' : 'initial')
+  const stale = staleFollows()
+  if (restored && stale.length === 0) return
+  await loadAllAuthors(restored ? 'background' : 'initial', restored ? stale : undefined)
 })
 
 // 离开路由时 DOM 尚在,记录的 scrollY 可靠(deactivated 时页面已移出文档)
@@ -557,7 +583,7 @@ function revealActiveChips() {
 }
 watch([selectedComicAuthor, () => selectedVideoTarget.value?.targetId, activeTab], revealActiveChips)
 
-// keep-alive 返回:恢复滚动 + 静默刷新(首次挂载也会触发 activated,跳过)
+// keep-alive 返回:恢复滚动 + 按需静默刷新(首次挂载也会触发 activated,跳过)
 let activatedOnce = false
 onActivated(async () => {
   if (!activatedOnce) {
@@ -567,8 +593,9 @@ onActivated(async () => {
   void nextTick(() => window.scrollTo(0, tabScroll[activeTab.value]))
   void loadVideoFollows()
   await loadFollows()
-  const changed = authorsKey() !== loadedAuthorsKey
-  if (changed || Date.now() - loadedAuthorsAt > STALE_MS) void loadAllAuthors('background')
+  // 新关注/快照过期的作者才补拉(niacg 搜索 5 秒限速,全量重拉代价随人数线性膨胀)
+  const stale = staleFollows()
+  if (stale.length) void loadAllAuthors('background', stale)
 })
 </script>
 
@@ -663,11 +690,11 @@ onActivated(async () => {
           </TransitionGroup>
 
           <MediaCollection
-            :items="allWorkItems"
+            :items="visibleWorkItems"
             density="comic"
             :loading="syncing"
             :loading-more="loadingMore"
-            :has-more="hasMoreWorks && !syncing"
+            :has-more="(hasMoreLocal || hasMoreWorks) && !syncing"
             end-text="已加载全部作品"
             empty-title="暂无作品"
             empty-message="未能获取到关注作者的作品"
