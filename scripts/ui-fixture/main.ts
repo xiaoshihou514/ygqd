@@ -24,6 +24,7 @@ const comics: MediaItem[] = Array.from({ length: 8 }, (_, i) =>
       tags: ['标签一', '标签二', '标签三', '标签四'],
       likes: i % 2 ? '1.2万' : '1,288',
       link: '',
+      pages: i % 2 ? 32 * (i + 1) : 0,
     },
     { viewed: i < 2 },
   ),

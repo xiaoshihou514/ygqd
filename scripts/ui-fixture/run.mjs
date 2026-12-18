@@ -83,6 +83,7 @@ for (const width of [400, 1200]) {
   expect(width, '漫画已读角标', r['comic-grid'].viewed, 2)
   expect(width, '漫画外链 href(含 categoryId)', r['comic-grid'].hrefs[0], '/comic/niacg/9/c0')
   expect(width, '漫画封面 5:7', r['comic-grid'].coverRatio, (v) => Math.abs(v - 1.4) < 0.05)
+  expect(width, '漫画页数封面徽标(仅哔咔)', r['comic-grid'].durations, 4)
   // 视频网格:中字 2、无码 1、已看 1、16:9
   expect(width, '视频卡片数', r['video-grid'].cards, 6)
   expect(width, '视频中字角标', r['video-grid'].toneCs, 2)
