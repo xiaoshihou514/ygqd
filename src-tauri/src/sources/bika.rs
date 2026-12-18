@@ -287,6 +287,8 @@ struct ComicDoc {
     #[serde(default)]
     likes_count: i64,
     #[serde(default)]
+    pages_count: i64,
+    #[serde(default)]
     is_liked: bool,
     #[serde(default)]
     is_favourite: bool,
@@ -305,6 +307,7 @@ impl From<ComicDoc> for ComicItem {
             tags: doc.categories,
             likes: doc.likes_count.to_string(),
             link: String::new(),
+            pages: doc.pages_count,
         }
     }
 }
@@ -788,7 +791,8 @@ mod tests {
                 "author": "Author",
                 "categories": ["短篇", "全彩"],
                 "thumb": { "fileServer": "https://storage.example", "path": "tobs/sub/a.jpg" },
-                "likesCount": 1200
+                "likesCount": 1200,
+                "pagesCount": 213
             }"#,
         )
         .unwrap();
@@ -801,6 +805,7 @@ mod tests {
         assert_eq!(item.category, "短篇");
         assert_eq!(item.tags, vec!["短篇", "全彩"]);
         assert_eq!(item.likes, "1200");
+        assert_eq!(item.pages, 213);
         assert_eq!(item.source, Source::Bika);
     }
 
@@ -811,6 +816,7 @@ mod tests {
         assert_eq!(item.title, "");
         assert!(item.tags.is_empty());
         assert_eq!(item.likes, "0");
+        assert_eq!(item.pages, 0);
     }
 
     #[test]

@@ -53,8 +53,8 @@ interface MediaItemBase {
   badges?: MediaBadge[]
   /** 内容标签(卡片最多显示 3 个) */
   tags?: string[]
-  /** 计数(展示统一走 formatCount 中文格式) */
-  stats?: { likes?: number; views?: number; favorites?: number; chapters?: number }
+  /** 计数(展示统一走 formatCount 中文格式;页数原样显示) */
+  stats?: { likes?: number; views?: number; favorites?: number; chapters?: number; pages?: number }
   /** 时长(fs1 有;missav 列表无;视频卡片封面遮罩展示) */
   duration?: string
   /** 附加说明(字数/发布日期等站点原文),与计数同一行以「 · 」连接 */
@@ -74,6 +74,14 @@ export type MediaItem = MediaItemBase & MediaTarget
 // ───────── 漫画 ─────────
 
 export function fromComic(c: ComicItem, opts: { viewed?: boolean } = {}): MediaItem {
+  const likes = parseLikes(c.likes)
+  const stats =
+    likes || c.pages
+      ? {
+          ...(likes ? { likes } : {}),
+          ...(c.pages ? { pages: c.pages } : {}),
+        }
+      : undefined
   return {
     key: `comic:${c.source}:${c.categoryId}:${c.id}`,
     kind: 'comic',
@@ -82,7 +90,7 @@ export function fromComic(c: ComicItem, opts: { viewed?: boolean } = {}): MediaI
     cover: c.thumbnail ? { src: c.thumbnail, source: c.source } : undefined,
     badges: c.category ? [{ text: c.category, tone: 'neutral' }] : undefined,
     tags: c.tags,
-    stats: c.likes ? { likes: parseLikes(c.likes) } : undefined,
+    stats,
     viewed: opts.viewed,
     blacklistTags: c.tags.length ? c.tags : undefined,
     // 路由四段缺一即 404:categoryId 由数据源原样带入

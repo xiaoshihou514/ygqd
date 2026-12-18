@@ -13,6 +13,8 @@ export interface ComicItem {
   tags: string[]
   likes: string
   link: string
+  /** 总页数(哔咔 API 提供;niacg 无此数据,为 0/缺省) */
+  pages?: number
 }
 
 export interface ComicDetail {

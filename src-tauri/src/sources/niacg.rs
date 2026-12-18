@@ -140,6 +140,7 @@ fn item(el: ElementRef<'_>) -> Option<ComicItem> {
         tags: texts(el.select(&ITEM_TAG)),
         likes: first_text(el, &ITEM_LIKES),
         link: href.to_string(),
+        pages: 0,
     })
 }
 

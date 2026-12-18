@@ -48,6 +48,7 @@ const statEntries = computed<StatEntry[]>(() => {
   if (s.views) entries.push({ icon: 'eye', text: formatCount(s.views) })
   if (s.favorites) entries.push({ icon: 'heart', text: formatCount(s.favorites) })
   if (s.chapters) entries.push({ text: `${s.chapters} 章` })
+  if (s.pages) entries.push({ text: `${s.pages} 页` })
   return entries
 })
 const extraText = computed(() => (props.item.extra ?? []).join(' · '))

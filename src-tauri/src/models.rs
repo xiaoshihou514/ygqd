@@ -64,6 +64,9 @@ pub struct ComicItem {
     pub tags: Vec<String>,
     pub likes: String,
     pub link: String,
+    /// 总页数(哔咔 API 的 pagesCount;niacg 列表页无此数据,恒 0)
+    #[serde(default)]
+    pub pages: i64,
 }
 
 /// 漫画详情页数据
