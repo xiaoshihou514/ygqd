@@ -31,6 +31,7 @@ use error::{net_error, status_message, FS1, MISSAV};
 use missav::{apply_missav_meta, meta_refresh_url};
 use reqwest::header::{HeaderMap, HeaderValue, REFERER, USER_AGENT};
 use std::time::Duration;
+use tokio::sync::Semaphore;
 
 pub(crate) const BASE: &str = "https://fs1.app";
 pub(crate) const MISSAV_BASE: &str = "https://missav.ai";
@@ -44,11 +45,14 @@ const ENRICH_TIMEOUT: Duration = Duration::from_secs(12);
 const MISSAV_403_BACKOFF: Duration = Duration::from_secs(3);
 /// missav meta-refresh 跳转(含 403 退避重试)的请求预算
 const MISSAV_MAX_HOPS: usize = 3;
+/// 滚动列表预取会同时发起一批封面请求，限制图片下载占用的连接。
+const COVER_CONCURRENCY: usize = 4;
 
 pub struct VideoApi {
     pub client: reqwest::Client,
     /// missav 专用:Chrome TLS 指纹(wreq 默认不跟随重定向,构建时已设跟随)
     pub missav: wreq::Client,
+    pub(crate) cover_downloads: Semaphore,
 }
 
 impl VideoApi {
@@ -72,7 +76,11 @@ impl VideoApi {
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| format!("missav 客户端初始化失败: {e}"))?;
-        Ok(Self { client, missav })
+        Ok(Self {
+            client,
+            missav,
+            cover_downloads: Semaphore::new(COVER_CONCURRENCY),
+        })
     }
 
     /// fs1 GET(站内路径或绝对地址),返回 HTML;错误为简短中文

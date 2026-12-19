@@ -2,7 +2,7 @@
 
 use super::codes::{base_code, dedup_key};
 use super::error::FS1;
-use super::html::{og_title, sel};
+use super::html::{cover_url, og_title, sel};
 use super::models::{VideoCard, VideoDetail, VideoListResult};
 use super::{VideoApi, BASE, FS1_PAGE_SIZE};
 use scraper::{ElementRef, Html, Selector};
@@ -32,24 +32,10 @@ static CARD: LazyLock<CardSelectors> = LazyLock::new(|| CardSelectors {
 });
 
 static DETAIL_TITLE: LazyLock<Selector> = LazyLock::new(|| sel("h4"));
+static ROOT: LazyLock<url::Url> = LazyLock::new(|| url::Url::parse(BASE).expect("static url"));
 /// 只取影片自身的标签区(h5.tags);页面下方的全站标签云同为 a.tag,
 /// 全选会混进上百个无关标签
 static DETAIL_TAGS: LazyLock<Selector> = LazyLock::new(|| sel("h5.tags a"));
-
-/// 封面等站内地址补全为绝对 URL(协议相对/站内绝对/站内相对)
-pub(super) fn absolute_url(value: &str) -> String {
-    if value.starts_with("https://") || value.starts_with("http://") {
-        value.to_string()
-    } else if value.starts_with("//") {
-        format!("https:{value}")
-    } else if value.starts_with('/') {
-        format!("{BASE}{value}")
-    } else if value.is_empty() {
-        String::new()
-    } else {
-        format!("{BASE}/{value}")
-    }
-}
 
 /// 元素的去首尾空白文本
 fn trimmed_text(el: ElementRef<'_>) -> String {
@@ -83,13 +69,7 @@ pub(super) fn parse_cards(html: &str) -> Vec<VideoCard> {
             .unwrap_or_default();
         let thumbnail = card
             .select(&s.img)
-            .next()
-            .and_then(|img| {
-                img.value()
-                    .attr("data-src")
-                    .or_else(|| img.value().attr("src"))
-            })
-            .map(absolute_url)
+            .find_map(|img| cover_url(img, &ROOT))
             .unwrap_or_default();
         let duration = card
             .select(&s.duration)
@@ -243,22 +223,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_video_cover_urls() {
-        assert_eq!(
-            absolute_url("//cdn.example/cover.webp"),
-            "https://cdn.example/cover.webp"
-        );
-        assert_eq!(
-            absolute_url("/images/cover.jpg"),
-            "https://fs1.app/images/cover.jpg"
-        );
-        assert_eq!(
-            absolute_url("https://cdn.example/cover.jpg"),
-            "https://cdn.example/cover.jpg"
-        );
-    }
-
-    #[test]
     fn parses_card_grid_and_prefers_chinese_variant() {
         // Jable 卡片网格最小形态(文本用占位)
         let html = r#"
@@ -269,7 +233,7 @@ mod tests {
             <p class="sub-title">315 903<svg></svg>1403</p>
           </div>
           <div class="video-img-box">
-            <a href="https://fs1.app/videos/xyz-002/"><img src="//cdn.example/x.jpg"></a>
+            <a href="https://fs1.app/videos/xyz-002/"><img data-src=" " src="//cdn.example/x.jpg"></a>
             <h6 class="title">XYZ-002 另一部</h6>
           </div>
           <div class="video-img-box">

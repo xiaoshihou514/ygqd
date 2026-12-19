@@ -65,6 +65,9 @@ jobs:
       - name: Build AppImage
         run: npm run desktop:build
 
+      - name: Test video parsing
+        run: cargo test --locked --release --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml --lib sources::video::
+
       - name: Verify and stage packages
         id: artifact
         run: |

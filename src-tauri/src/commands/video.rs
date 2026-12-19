@@ -100,6 +100,12 @@ pub(crate) async fn fetch_video_image(
     url: String,
     state: State<'_, AppState>,
 ) -> Result<Response, String> {
+    let _permit = state
+        .video
+        .cover_downloads
+        .acquire()
+        .await
+        .map_err(|_| "视频封面下载已停止".to_string())?;
     let result = if sources::video::is_fourhoi_url(&url) {
         fetch_image_with_wreq(state.video.missav.clone(), url.clone()).await
     } else {

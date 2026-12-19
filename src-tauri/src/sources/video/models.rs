@@ -36,8 +36,7 @@ pub struct VideoCard {
 }
 
 impl VideoCard {
-    /// 仅有番号的卡片(missav 搜索/兜底扫描):封面按 fourhoi 图床
-    /// 规律 `fourhoi.com/{code}/cover-t.jpg` 构造,无观看/点赞/时长
+    /// 建立基础卡片；找不到页面封面时用 fourhoi 的惯用地址兜底。
     pub(super) fn from_code(code: String, title: String) -> Self {
         Self {
             thumbnail: format!("https://fourhoi.com/{code}/cover-t.jpg"),

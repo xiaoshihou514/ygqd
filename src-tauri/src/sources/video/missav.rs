@@ -3,18 +3,21 @@
 
 use super::codes::{base_code, dedupe_by_base, is_video_code, VIDEO_CODE};
 use super::error::MISSAV;
-use super::html::{og_title, strip_tags, HREF};
+use super::html::{cover_url, og_title, sel, strip_tags, HREF};
 use super::models::{MetaLink, VideoCard, VideoDetail};
 use super::packer::extract_packed_m3u8;
 use super::{VideoApi, MISSAV_BASE};
 use crate::sources::shared::percent_decode_simple;
 use regex::Regex;
+use scraper::{Html, Selector};
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 /// 站点根地址(相对 href 的 join 基准)
 static ROOT: LazyLock<url::Url> =
     LazyLock::new(|| url::Url::parse("https://missav.ai/").expect("static url"));
+static COVER_LINK: LazyLock<Selector> = LazyLock::new(|| sel("a[href]"));
+static COVER_IMG: LazyLock<Selector> = LazyLock::new(|| sel("img"));
 /// 卡片封面链接内的右下角时长角标:`<a href=".../{番号}"><span class="absolute
 /// bottom-1 right-1 …">2:08:22</span>`(missav 列表页实测,每卡一个)
 static DURATION: LazyLock<Regex> = LazyLock::new(|| {
@@ -141,6 +144,24 @@ fn code_from_href(href: &str) -> Option<String> {
     is_video_code(&code).then_some(code)
 }
 
+/// 封面和标题有各自的链接。按番号关联，不从标题窗口猜图片所属卡片。
+fn card_covers(html: &str) -> HashMap<String, String> {
+    let doc = Html::parse_document(html);
+    let mut covers = HashMap::new();
+    for link in doc.select(&COVER_LINK) {
+        let Some(code) = link.value().attr("href").and_then(code_from_href) else {
+            continue;
+        };
+        if let Some(url) = link
+            .select(&COVER_IMG)
+            .find_map(|img| cover_url(img, &ROOT))
+        {
+            covers.entry(code).or_insert(url);
+        }
+    }
+    covers
+}
+
 /// 标题文本:窗口内首个以「基础番号大写 + 空白」开头的文本节点的余下
 /// 部分(5-200 字符,尾随空白不计)
 fn find_title<'a>(window: &'a str, base_upper: &str) -> Option<&'a str> {
@@ -154,7 +175,7 @@ fn find_title<'a>(window: &'a str, base_upper: &str) -> Option<&'a str> {
 }
 
 /// 解析 missav 搜索结果/列表页:通用 href 提取(SSR 与 Vue hydration 后的
-/// DOM 均适用)+ fourhoi.com/{code}/cover-t.jpg 规律封面 + 番号前缀归属标题
+/// DOM 均适用)+ 页面给出的封面 + 番号前缀归属标题
 pub(super) fn parse_missav_search(html: &str) -> Vec<VideoCard> {
     // 番号形态校验用公共 is_video_code(与兜底扫描同一模式定义)。
     // 页面标题文本以基础番号(无后缀)大写开头,后缀只存在于 href。
@@ -162,6 +183,10 @@ pub(super) fn parse_missav_search(html: &str) -> Vec<VideoCard> {
         .captures_iter(html)
         .filter_map(|c| Some((c.get(0)?.start(), code_from_href(c.get(1)?.as_str())?)))
         .collect();
+    if anchors.is_empty() {
+        return Vec::new();
+    }
+    let mut covers = card_covers(html);
 
     let durations: HashMap<String, &str> = DURATION
         .captures_iter(html)
@@ -209,6 +234,9 @@ pub(super) fn parse_missav_search(html: &str) -> Vec<VideoCard> {
             .unwrap_or_default()
             .to_string();
         let mut card = VideoCard::from_code(code, title);
+        if let Some(cover) = covers.remove(&card.code) {
+            card.thumbnail = cover;
+        }
         card.duration = duration;
         out.push(card);
     }
@@ -221,8 +249,9 @@ pub(super) fn parse_missav_search(html: &str) -> Vec<VideoCard> {
 /// 番号链接仍以 href 属性形态存在)。与主解析同边界——只扫 href
 /// 属性值,避免把页面 CSS 工具类(red-500/gray-300 等)误当番号;
 /// 番号模式与主解析共用 VIDEO_CODE(leak/中字/组合形态完整收录,
-/// 不丢后缀);封面按 fourhoi 规律构造。
+/// 不丢后缀);仅取不到页面封面时才按 fourhoi 规律构造。
 pub(super) fn scan_codes_fallback(html: &str) -> Vec<VideoCard> {
+    let mut covers = card_covers(html);
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for cap in HREF.captures_iter(html) {
@@ -231,7 +260,11 @@ pub(super) fn scan_codes_fallback(html: &str) -> Vec<VideoCard> {
             let code = m.as_str().to_lowercase();
             if seen.insert(code.clone()) {
                 let title = code.to_uppercase();
-                out.push(VideoCard::from_code(code, title));
+                let mut card = VideoCard::from_code(code, title);
+                if let Some(cover) = covers.remove(&card.code) {
+                    card.thumbnail = cover;
+                }
+                out.push(card);
             }
         }
     }
@@ -612,10 +645,10 @@ mod tests {
     fn parses_missav_search_cards() {
         // 最小卡片形态 fixture(不含敏感标题正文,占位文本代替)
         let html = r#"
+          <a href="https://missav.ai/abc-123"><p>ABC-123 示例标题文本占位 - 演员名</p></a>
           <a href="https://missav.ai/abc-123" alt="abc-123" >
-            <img data-src="https://fourhoi.com/abc-123/cover-t.jpg">
+            <img src="data:image/gif;base64,AA" data-src=" //cdn.fourhoi.com/special/abc-123.webp?v=2&amp;size=small ">
           </a>
-          <p class="x"> ABC-123 示例标题文本占位 - 演员名 </p>
           <a href="https://missav.ai/dm539/new">分页</a>
           <a href="https://missav.ai/fc2-ppv-5000463" alt="fc2">
         "#;
@@ -626,8 +659,15 @@ mod tests {
             cards[0].title, "示例标题文本占位",
             "应取番号后的标题并去演员后缀"
         );
-        assert!(cards[0].thumbnail.ends_with("cover-t.jpg"));
+        assert_eq!(
+            cards[0].thumbnail,
+            "https://cdn.fourhoi.com/special/abc-123.webp?v=2&size=small"
+        );
         assert_eq!(cards[1].code, "fc2-ppv-5000463");
+        assert_eq!(
+            cards[1].thumbnail,
+            "https://fourhoi.com/fc2-ppv-5000463/cover-t.jpg"
+        );
     }
 
     #[test]
@@ -711,7 +751,7 @@ mod tests {
           </div>
           <a href="https://missav.ai/dm539/search/spsc-037?page=1">搜索</a>
           <a href="https://missav.ai/spsc-037" class="thumbnail group">
-            <img data-src="https://fourhoi.com/spsc-037/cover-t.jpg">
+            <img data-src="data:image/gif;base64,AA" src="https://fourhoi.com/spsc-037/custom.webp">
           </a>
         "#;
         let cards = scan_codes_fallback(html);
@@ -723,7 +763,7 @@ mod tests {
         );
         assert_eq!(
             cards[0].thumbnail,
-            "https://fourhoi.com/spsc-037/cover-t.jpg"
+            "https://fourhoi.com/spsc-037/custom.webp"
         );
     }
 

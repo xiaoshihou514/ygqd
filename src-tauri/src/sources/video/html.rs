@@ -1,7 +1,7 @@
 //! 两源共用的 HTML 文本小工具(正则/选择器均只编译一次)。
 
 use regex::Regex;
-use scraper::Selector;
+use scraper::{ElementRef, Selector};
 use std::sync::LazyLock;
 
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").expect("static regex"));
@@ -15,6 +15,18 @@ pub(super) static HREF: LazyLock<Regex> =
 /// 静态选择器(只在 LazyLock 初始化时调用)
 pub(super) fn sel(value: &str) -> Selector {
     Selector::parse(value).expect("static selector")
+}
+
+/// 优先取懒加载地址；空属性或内嵌占位图不应挡住下一候选。
+pub(super) fn cover_url(img: ElementRef<'_>, base: &url::Url) -> Option<String> {
+    ["data-src", "src"].into_iter().find_map(|attr| {
+        let value = img.value().attr(attr)?.trim();
+        if value.is_empty() || value.starts_with('#') {
+            return None;
+        }
+        let url = base.join(value).ok()?;
+        matches!(url.scheme(), "https" | "http").then(|| url.to_string())
+    })
 }
 
 /// 去标签并折叠空白
